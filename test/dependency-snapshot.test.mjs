@@ -18,7 +18,8 @@ test('every shipped component has a recorded package URL decision', () => {
 test('package URL versions match the lockfile, the notices or the MLS provenance row', () => {
   for (const [name, urls] of Object.entries(packageUrls)) {
     for (const url of urls) {
-      const match = /^pkg:(npm|cargo)\/(?:%40([^/]+)\/)?([^@/]+)@([^@/]+)$/.exec(url);
+      // Package names in npm and cargo purls are lowercase; versions are exact.
+      const match = /^pkg:(npm|cargo)\/(?:%40([a-z0-9._-]+)\/)?([a-z0-9._-]+)@(\d+\.\d+\.\d+)$/.exec(url);
       assert.ok(match, 'malformed package URL ' + url);
       const [, type, scope, pkg, version] = match;
       const locked = type === 'npm' && lockfile.packages['node_modules/' + (scope ? '@' + scope + '/' : '') + pkg];
@@ -27,8 +28,11 @@ test('package URL versions match the lockfile, the notices or the MLS provenance
         continue;
       }
       const label = (pkg + ' ' + version).toLowerCase();
-      const inRow = provenanceRows.some(row => row.includes(label) && (!scope || row.includes(scope.toLowerCase())));
-      assert.ok(name.toLowerCase().includes(label) || inRow,
+      const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // The version must end where the label ends, so 1.10 cannot stand for 1.10.1.
+      const exact = new RegExp('(^|[^\\w@.-])' + escaped + '(?![\\w.+-])');
+      const inRow = provenanceRows.some(row => exact.test(row) && (!scope || row.includes(scope)));
+      assert.ok(exact.test(name.toLowerCase()) || inRow,
         url + ' needs "' + label + '" in "' + name + '" or in its vendor/MLS.md table row');
     }
   }

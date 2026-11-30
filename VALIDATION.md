@@ -62,7 +62,7 @@ After release validation, the cryptographic bundles were rebuilt with mlkem 3.0.
 | Independent MLS | Classical OpenMLS 0.9.2 and pinned post-quantum OpenMLS; both recipients join, match epoch authenticator and exchange records. |
 | Local browser smoke | Direct WebRTC pairing in classical and post-quantum modes against a local Worker. |
 
-Hosted Chromium, Safari, TURN relay and hosted pair extension-window runs were not repeated with the updated bundles. The Hosted Chromium, Hosted pair extension and Safari rows of [Browser and interoperability coverage](#browser-and-interoperability-coverage) apply to the earlier revision.
+Hosted Chromium, Safari, TURN relay, hosted pair extension-window and accessibility-tree checks were not repeated with the updated bundles. The Hosted Chromium, Hosted pair extension, Safari and Accessibility tree rows of [Browser and interoperability coverage](#browser-and-interoperability-coverage) apply to the earlier revision.
 
 ## Remaining assurance limits
 
