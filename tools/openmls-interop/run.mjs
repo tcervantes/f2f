@@ -13,7 +13,11 @@ assert.ok((mode === undefined || mode === "--pq") && extra.length === 0,
   "Usage: node tools/openmls-interop/run.mjs [--pq]");
 const postQuantum = mode === "--pq";
 const openMlsRevision = "b792393d8a710632c42cce2a6462d99cac48363c";
-const openMlsLabel = postQuantum ? `OpenMLS ${openMlsRevision} (0x0021 code point)` : "OpenMLS 0.8.1";
+// Name the classical version from the exact pin, so the label cannot go stale.
+const pinnedOpenMls = /^openmls = "=([^"]+)"$/m.exec(
+  await readFile(new URL("./Cargo.toml", import.meta.url), "utf8"));
+assert.ok(pinnedOpenMls, "Cargo.toml must pin openmls exactly");
+const openMlsLabel = postQuantum ? `OpenMLS ${openMlsRevision} (0x0021 code point)` : `OpenMLS ${pinnedOpenMls[1]}`;
 const run = promisify(execFile);
 
 async function preparePostQuantumCommand(directory) {
