@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Cryptographic dependencies are pinned exactly and some carry
+  # version-specific patches in vendor/. Updates arrive individually so
+  # each can be reviewed; the reproducible-build check in CI fails until
+  # patches and public/index.html are regenerated for the new version.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: npm
+    directory: /tools/three-browser
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: cargo
+    directory: /tools/openmls-interop
+    schedule:
+      interval: weekly
