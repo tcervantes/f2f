@@ -13,6 +13,6 @@
     "@noble/hashes": "2.3.0",
     "@noble/post-quantum": "0.7.0",
     "esbuild": "0.28.2",
-    "mlkem": "2.7.2"
+    "mlkem": "3.0.0"
   }
 }
