@@ -43,7 +43,7 @@ See [vendor provenance](vendor/MLS.md) for reachable-path restrictions and upstr
 | Hosted Chromium | Both pair modes over direct WebRTC, forced TURN UDP and TLS/443; both group modes with relayed bootstrap on UDP/TLS, numbered admission and labels, text and mutual return. |
 | Hosted pair extension | Earlier implementation with the same continuity and renewal mechanisms waited through the actual extension window, both modes and both relay transports, and verified fresh credentials and acknowledged traffic on the verified channel after the original deadline. |
 | Safari | Earlier revision tested native classical pairing and replacement, three-member MLS and X25519 key operations on macOS. |
-| Independent MLS | Classical OpenMLS 0.8.1 and pinned post-quantum OpenMLS with provisional suite code point aligned; both recipients join, match epoch authenticator and exchange records. |
+| Independent MLS | Classical OpenMLS 0.9.2 and pinned post-quantum OpenMLS with provisional suite code point aligned; both recipients join, match epoch authenticator and exchange records. |
 | Accessibility tree | Chromium exposed numbered roster, verification blocks and approval controls; not equivalent to actual assistive-technology testing. |
 
 Run [three-browser regression](tools/three-browser/README.md), [OpenMLS interoperability](tools/openmls-interop/README.md), and the [browser smoke test](README.md#validate) to repeat the relevant portions.
