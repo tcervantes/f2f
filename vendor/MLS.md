@@ -6,9 +6,9 @@ The browser loads ts-mls 1.6.4 with MLS 1.0 ciphersuite 0x0001 (X25519, AES-128-
 | --- | --- |
 | [ts-mls 1.6.4](https://github.com/LukaJCB/ts-mls/commit/ddff62aa15d3064fff5d77dda35b3cdf2970870d) | `ddff62aa15d3064fff5d77dda35b3cdf2970870d` |
 | [HPKE core 1.10.1, common 1.13.0 and ML-KEM 0.3.0](https://github.com/dajiaji/hpke-js/commit/a5720a2a0b7b2eee081cf14683262c2d4d8b949d) | `a5720a2a0b7b2eee081cf14683262c2d4d8b949d` |
-| [mlkem 2.7.2](https://www.npmjs.com/package/mlkem/v/2.7.2) | [`c96064ce260908505e819d97dd03b5a68694e934`](https://github.com/dajiaji/crystals-kyber-js/commit/c96064ce260908505e819d97dd03b5a68694e934) |
-| [noble-post-quantum](https://www.npmjs.com/package/@noble/post-quantum/v/0.7.0) | `0.7.0` |
-| [noble-curves](https://www.npmjs.com/package/@noble/curves/v/2.3.0) and [noble-hashes](https://www.npmjs.com/package/@noble/hashes/v/2.3.0) | `2.3.0` |
+| [mlkem 3.0.0](https://www.npmjs.com/package/mlkem/v/3.0.0) | [`f5a1b8e1bb6f397d84a7e62b39516a3ce8e22e9c`](https://github.com/dajiaji/crystals-kyber-js/commit/f5a1b8e1bb6f397d84a7e62b39516a3ce8e22e9c) |
+| [noble-post-quantum](https://www.npmjs.com/package/@noble/post-quantum/v/0.7.1) | `0.7.1` |
+| [noble-curves](https://www.npmjs.com/package/@noble/curves/v/2.4.0) and [noble-hashes](https://www.npmjs.com/package/@noble/hashes/v/2.4.0) | `2.4.0` |
 | [noble-curves-derived portions of HPKE common](https://github.com/paulmillr/noble-curves/tree/b9d49d2b41d550571a0c5be443ecb62109fa3373) | `b9d49d2b41d550571a0c5be443ecb62109fa3373` |
 
 The bundle uses HPKE core, common and ML-KEM from the same upstream commit. The application restricts suite selection and rejects handshakes after admission. The bundler replaces unreachable optional packages and Node crypto fallbacks with throwing modules. The relay uses a separate bundle that exports only the raw ML-DSA-65 verifier.
@@ -31,8 +31,8 @@ node --test test/mls-engine.test.mjs
 
 | Generated file | SHA-256 |
 | --- | --- |
-| `ts-mls-1.6.4.mjs` | `f37ce8c29ba5a6ea655ecc60841709eab3967df9b72a28c18d5b3ae2bd2551a4` |
-| `ml-dsa65.mjs` | `f4252a78620d5c179ab5b552e4482993ad1fa138cc3b71be71ded1309f41151d` |
+| `ts-mls-1.6.4.mjs` | `9e50a7241d19d564cc275f8e626be255a46fc6213f9824c2252a308ac20dd912` |
+| `ml-dsa65.mjs` | `69a94e8bd887f52d2b9d719f444c27b9be546d1ca48f8c038ff3eda15310c503` |
 
 The recipe extracts the recorded commit objects into a temporary directory and applies the ts-mls profile, post-quantum and cleanup patches, the HPKE cleanup and Safari patches, and the pinned ML-KEM cleanup patch. The HPKE cleanup patch clears owned HKDF blocks and framing, one-shot key schedules and contexts, and ML-KEM adapter secrets. Caller inputs, returned outputs and reusable contexts retain their owners. The ML-KEM patch preserves the upstream decapsulation checks and selection logic. It writes the serialized CPA private key into the expanded private key's destination and clears owned temporary randomness and decapsulation data on success and failure. JavaScript and browser APIs can retain their own copies.
 

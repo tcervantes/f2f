@@ -63,8 +63,8 @@ diff --git a/esm/src/mlKemBase.js b/esm/src/mlKemBase.js
              this._zeroPool();
          }
      }
-@@ -481,26 +486,6 @@
-         this._api = await loadCrypto();
+@@ -485,26 +490,6 @@
+         this._api = globalThis.crypto;
      }
      /**
 -     * Returns a Uint8Array seed for cryptographic operations.
@@ -90,7 +90,7 @@ diff --git a/esm/src/mlKemBase.js b/esm/src/mlKemBase.js
       * Derives a key pair from a given seed.
       *
       * @param seed - The seed used for key derivation.
-@@ -509,16 +494,19 @@
+@@ -513,16 +498,19 @@
      _deriveKeyPair(seed) {
          const cpaSeed = seed.subarray(0, 32);
          const z = seed.subarray(32, 64);
@@ -119,7 +119,7 @@ diff --git a/esm/src/mlKemBase.js b/esm/src/mlKemBase.js
      }
      // indcpaKeyGen generates public and private keys for the CPA-secure
      // public-key encryption scheme underlying ML-KEM.
-@@ -526,9 +514,10 @@
+@@ -530,9 +518,10 @@
       * Derives a CPA key pair using the provided CPA seed.
       *
       * @param cpaSeed - The CPA seed used for key derivation.
@@ -133,7 +133,7 @@ diff --git a/esm/src/mlKemBase.js b/esm/src/mlKemBase.js
          const [publicSeed, noiseSeed] = this._g(cpaSeed, this._kBuf);
          const a = this._sampleMatrix(publicSeed, false);
          const s = this._sampleNoise1(noiseSeed, 0, this._k);
-@@ -557,11 +546,10 @@
+@@ -561,11 +550,10 @@
          pubKey.set(publicSeed, this._skSize);
          // PRIVATE KEY
          // turn polynomials into byte arrays
@@ -146,7 +146,7 @@ diff --git a/esm/src/mlKemBase.js b/esm/src/mlKemBase.js
      }
      // _encap is the encapsulation function of the CPA-secure
      // public-key encryption scheme underlying ML-KEM.
-@@ -602,14 +590,17 @@
+@@ -606,14 +594,17 @@
              u[i] = reduce(u[i]);
          }
          // v = tHat*r + e2 + m
@@ -169,7 +169,7 @@ diff --git a/esm/src/mlKemBase.js b/esm/src/mlKemBase.js
          v = reduce(v);
          // compress into pre-allocated ciphertext buffer
          this._compressU(this._bufCt.subarray(0, this._compressedUSize), u);
-@@ -629,22 +620,24 @@
+@@ -633,22 +624,24 @@
          // extract ciphertext
          const u = this._decompressU(ct.subarray(0, this._compressedUSize));
          const v = this._decompressV(ct.subarray(this._compressedUSize));

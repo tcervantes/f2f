@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lS8KG/2qc254KmO3VWupi0MBBhDfQNRB+BVo9vcsJ8U=' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4GkpsZ0YA9xqECn4Hj23LDO01c6zdBzoDrCU382fumM=' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta charset="utf-8">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -6116,8 +6116,8 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 </pre></details>
-<details><summary>mlkem 2.7.2</summary>
-<p><a href="https://www.npmjs.com/package/mlkem/v/2.7.2">Upstream project</a></p>
+<details><summary>mlkem 3.0.0</summary>
+<p><a href="https://www.npmjs.com/package/mlkem/v/3.0.0">Upstream project</a></p>
 <pre style="white-space:pre-wrap;overflow-wrap:anywhere">MIT License
 
 Copyright (c) 2023 Ajitomi Daisuke
@@ -6140,8 +6140,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 </pre></details>
-<details><summary>noble-post-quantum 0.7.0</summary>
-<p><a href="https://www.npmjs.com/package/@noble/post-quantum/v/0.7.0">Upstream project</a></p>
+<details><summary>noble-post-quantum 0.7.1</summary>
+<p><a href="https://www.npmjs.com/package/@noble/post-quantum/v/0.7.1">Upstream project</a></p>
 <pre style="white-space:pre-wrap;overflow-wrap:anywhere">The MIT License (MIT)
 
 Copyright (c) 2024 Paul Miller (https://paulmillr.com)
@@ -6163,8 +6163,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.</pre></details>
-<details><summary>noble-curves 2.3.0</summary>
-<p><a href="https://www.npmjs.com/package/@noble/curves/v/2.3.0">Upstream project</a></p>
+<details><summary>noble-curves 2.4.0</summary>
+<p><a href="https://www.npmjs.com/package/@noble/curves/v/2.4.0">Upstream project</a></p>
 <pre style="white-space:pre-wrap;overflow-wrap:anywhere">The MIT License (MIT)
 
 Copyright (c) 2022 Paul Miller (https://paulmillr.com)
@@ -6186,8 +6186,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.</pre></details>
-<details><summary>noble-hashes 2.3.0 and portions of mlkem</summary>
-<p><a href="https://www.npmjs.com/package/@noble/hashes/v/2.3.0">Upstream project</a></p>
+<details><summary>noble-hashes 2.4.0 and portions of mlkem</summary>
+<p><a href="https://www.npmjs.com/package/@noble/hashes/v/2.4.0">Upstream project</a></p>
 <pre style="white-space:pre-wrap;overflow-wrap:anywhere">The MIT License (MIT)
 
 Copyright (c) 2022 Paul Miller (https://paulmillr.com)
@@ -9826,59 +9826,6 @@ THE SOFTWARE.</pre></details>
       s[1] ^= SHA3_IOTA_L2[round];
     }
   }
-  function createMergeProxy(baseObj, extObj) {
-    return new Proxy(baseObj, {
-      get(_target, prop, _receiver) {
-        if (prop in extObj) {
-          return extObj[prop];
-        } else {
-          return baseObj[prop];
-        }
-      },
-      set(_target, prop, value) {
-        if (prop in extObj) {
-          delete extObj[prop];
-        }
-        baseObj[prop] = value;
-        return true;
-      },
-      deleteProperty(_target, prop) {
-        let success = false;
-        if (prop in extObj) {
-          delete extObj[prop];
-          success = true;
-        }
-        if (prop in baseObj) {
-          delete baseObj[prop];
-          success = true;
-        }
-        return success;
-      },
-      ownKeys(_target) {
-        const baseKeys = Reflect.ownKeys(baseObj);
-        const extKeys = Reflect.ownKeys(extObj);
-        const extKeysSet = new Set(extKeys);
-        return [...baseKeys.filter((k) => !extKeysSet.has(k)), ...extKeys];
-      },
-      defineProperty(_target, prop, desc) {
-        if (prop in extObj) {
-          delete extObj[prop];
-        }
-        Reflect.defineProperty(baseObj, prop, desc);
-        return true;
-      },
-      getOwnPropertyDescriptor(_target, prop) {
-        if (prop in extObj) {
-          return Reflect.getOwnPropertyDescriptor(extObj, prop);
-        } else {
-          return Reflect.getOwnPropertyDescriptor(baseObj, prop);
-        }
-      },
-      has(_target, prop) {
-        return prop in extObj || prop in baseObj;
-      }
-    });
-  }
   function byte(n) {
     return n & 255;
   }
@@ -9912,17 +9859,6 @@ THE SOFTWARE.</pre></details>
       }
     }
     return true;
-  }
-  async function loadCrypto2() {
-    if (typeof dntGlobalThis !== "undefined" && globalThis.crypto !== void 0) {
-      return globalThis.crypto;
-    }
-    try {
-      const { webcrypto } = await Promise.resolve().then(() => __toESM2(require_node_crypto(), 1));
-      return webcrypto;
-    } catch (_e) {
-      throw new Error("failed to load Crypto");
-    }
   }
   function byteopsLoad32(x, o = 0) {
     return (x[o] | x[o + 1] << 8 | x[o + 2] << 16 | x[o + 3] << 24) >>> 0;
@@ -10161,6 +10097,16 @@ THE SOFTWARE.</pre></details>
     }
     return arr;
   }
+  function bytesToHex(bytes) {
+    abytes3(bytes);
+    if (hasHexBuiltin)
+      return bytes.toHex();
+    let hex = "";
+    for (let i = 0; i < bytes.length; i++) {
+      hex += hexes[bytes[i]];
+    }
+    return hex;
+  }
   function concatBytes(...arrays) {
     let sum = 0;
     for (let i = 0; i < arrays.length; i++) {
@@ -10177,10 +10123,10 @@ THE SOFTWARE.</pre></details>
     return res;
   }
   function checkOpts(defaults, opts, title = "opts") {
-    aobject(defaults, "defaults");
+    aopts(defaults, "defaults");
     if (opts !== void 0)
-      aobject(opts, title);
-    const merged = Object.assign(defaults, opts);
+      aopts(opts, title);
+    const merged = Object.assign(/* @__PURE__ */ Object.create(null), defaults, opts);
     return merged;
   }
   function createHasher3(hashCons, info = {}) {
@@ -10418,16 +10364,34 @@ THE SOFTWARE.</pre></details>
     if (isBytes3(opts))
       throw new TypeError('"opts" expected object, got Uint8Array');
     aobject3(opts, "opts");
+    const proto = Object.getPrototypeOf(opts);
+    if (proto !== null && proto !== Object.prototype)
+      throw new TypeError('"opts" expected a plain object');
   }
-  function validateVerOpts(opts) {
+  function checkOptKeys(opts, allowed) {
     validateOpts(opts);
-    if (opts.context !== void 0)
-      abytes3(opts.context, void 0, "opts.context");
+    const normalized = Object.assign(/* @__PURE__ */ Object.create(null), opts);
+    for (const [k, v] of Object.entries(normalized)) {
+      if (v === void 0)
+        continue;
+      if (!allowed.includes(k))
+        throw new TypeError('unexpected option "' + String(k) + '"; expected one of: ' + allowed.join(", "));
+    }
+    return Object.freeze(normalized);
   }
-  function validateSigOpts(opts) {
-    validateVerOpts(opts);
-    if (opts.extraEntropy !== false && opts.extraEntropy !== void 0)
-      abytes3(opts.extraEntropy, void 0, "opts.extraEntropy");
+  function validateVerOpts(opts, allowed = VER_OPT_KEYS) {
+    const normalized = checkOptKeys(opts, allowed);
+    if (normalized.context !== void 0)
+      abytes3(normalized.context, void 0, "opts.context");
+    return normalized;
+  }
+  function validateSigOpts(opts, allowed = SIG_OPT_KEYS) {
+    const normalized = checkOptKeys(opts, allowed);
+    if (normalized.context !== void 0)
+      abytes3(normalized.context, void 0, "opts.context");
+    if (normalized.extraEntropy !== false && normalized.extraEntropy !== void 0)
+      abytes3(normalized.extraEntropy, void 0, "opts.extraEntropy");
+    return normalized;
   }
   function splitCoder(label, ...lengths) {
     const getLength = (c) => typeof c === "number" ? c : c.bytesLen;
@@ -10519,6 +10483,10 @@ THE SOFTWARE.</pre></details>
     abytes3(oid, void 0, "hash.oid");
     if (!equalBytes(oid.subarray(0, 10), oidNistP))
       throw new Error('"hash.oid" is invalid: expected NIST hash');
+    const xofLen = XOF_OID_OUTPUT_LEN[bytesToHex(oid)];
+    if (xofLen !== void 0 && hash.outputLen !== xofLen) {
+      throw new Error("Pre-hash XOF output length must be " + xofLen + " bytes for this OID, got: " + hash.outputLen);
+    }
     const collisionResistance = hash.outputLen * 8 / 2;
     if (requiredStrength > collisionResistance) {
       throw new Error("Pre-hash security strength too low: " + collisionResistance + ", required: " + requiredStrength);
@@ -10533,10 +10501,11 @@ THE SOFTWARE.</pre></details>
     const hashed = hash(msg);
     return concatBytes(new Uint8Array([1, ctx.length]), ctx, hash.oid, hashed);
   }
-  function validateInternalOpts(opts) {
-    validateOpts(opts);
-    if (opts.externalMu !== void 0)
-      abool2(opts.externalMu, "opts.externalMu");
+  function validateInternalOpts(opts, allowed) {
+    const normalized = checkOptKeys(opts, allowed);
+    if (normalized.externalMu !== void 0)
+      abool2(normalized.externalMu, "opts.externalMu");
+    return normalized;
   }
   function RejNTTPoly(xof_) {
     const xof = xof_;
@@ -10790,8 +10759,8 @@ THE SOFTWARE.</pre></details>
       },
       // NOTE: random is optional.
       sign: (msg, secretKey, opts2 = {}) => {
-        validateSigOpts(opts2);
-        validateInternalOpts(opts2);
+        opts2 = validateSigOpts(opts2, INTERNAL_SIG_OPT_KEYS);
+        opts2 = validateInternalOpts(opts2, INTERNAL_SIG_OPT_KEYS);
         const { extraEntropy: random2, externalMu = false } = opts2;
         if (externalMu)
           abytesDoc(msg, CRH_BYTES, "mu");
@@ -10852,26 +10821,34 @@ THE SOFTWARE.</pre></details>
           const cs1 = s1.map((i) => MultiplyNTTs(i, cHat));
           for (let i = 0; i < L; i++) {
             polyAdd(crystals.NTT.decode(cs1[i]), y[i]);
-            if (polyChknorm(cs1[i], GAMMA1 - BETA))
+            if (polyChknorm(cs1[i], GAMMA1 - BETA)) {
+              cleanBytes(cTilde, cs1, cHat, w1, w, z, y);
               continue main_loop;
+            }
           }
           let cnt = 0;
           const h = [];
           for (let i = 0; i < K; i++) {
             const cs2 = crystals.NTT.decode(MultiplyNTTs(s2[i], cHat));
             const r0 = polySub(w[i], cs2).map(LowBits);
-            if (polyChknorm(r0, GAMMA2 - BETA))
+            if (polyChknorm(r0, GAMMA2 - BETA)) {
+              cleanBytes(cTilde, cs1, cHat, w1, w, z, y, h, cs2, r0);
               continue main_loop;
+            }
             const ct0 = crystals.NTT.decode(MultiplyNTTs(t0[i], cHat));
-            if (polyChknorm(ct0, GAMMA2))
+            if (polyChknorm(ct0, GAMMA2)) {
+              cleanBytes(cTilde, cs1, cHat, w1, w, z, y, h, cs2, r0, ct0);
               continue main_loop;
+            }
             polyAdd(r0, ct0);
             const hint = polyMakeHint(r0, w1[i]);
             h.push(hint.v);
             cnt += hint.cnt;
           }
-          if (cnt > OMEGA)
+          if (cnt > OMEGA) {
+            cleanBytes(cTilde, cs1, cHat, w1, w, z, y, h);
             continue;
+          }
           x256.clean();
           const res = sigCoder.encode([cTilde, cs1, h]);
           cleanBytes(cTilde, cs1, h, cHat, w1, w, z, y, rhoprime, s1, s2, t0, ...A);
@@ -10882,7 +10859,7 @@ THE SOFTWARE.</pre></details>
         throw new Error("Unreachable code path reached, report this error");
       },
       verify: (sig, msg, publicKey, opts2 = {}) => {
-        validateInternalOpts(opts2);
+        opts2 = validateInternalOpts(opts2, INTERNAL_VER_OPT_KEYS);
         const { externalMu = false } = opts2;
         if (externalMu)
           abytesDoc(msg, CRH_BYTES, "mu");
@@ -10937,16 +10914,19 @@ THE SOFTWARE.</pre></details>
       lengths: internal.lengths,
       getPublicKey: internal.getPublicKey,
       sign: (msg, secretKey, opts2 = {}) => {
-        validateSigOpts(opts2);
+        opts2 = validateSigOpts(opts2);
         const M = getMessage(msg, opts2.context);
-        const res = internal.sign(M, secretKey, opts2);
+        const res = internal.sign(M, secretKey, {
+          extraEntropy: opts2.extraEntropy,
+          externalMu: false
+        });
         cleanBytes(M);
         return res;
       },
       verify: (sig, msg, publicKey, opts2 = {}) => {
-        validateVerOpts(opts2);
+        opts2 = validateVerOpts(opts2);
         abytesDoc(sig, void 0, "signature");
-        return internal.verify(sig, getMessage(msg, opts2.context), publicKey);
+        return internal.verify(sig, getMessage(msg, opts2.context), publicKey, { externalMu: false });
       },
       prehash: (hash) => {
         checkHash(hash, securityLevel);
@@ -10958,16 +10938,21 @@ THE SOFTWARE.</pre></details>
           keygen: internal.keygen,
           getPublicKey: internal.getPublicKey,
           sign: (msg, secretKey, opts2 = {}) => {
-            validateSigOpts(opts2);
+            opts2 = validateSigOpts(opts2);
             const M = getMessagePrehash(rawHash, msg, opts2.context);
-            const res = internal.sign(M, secretKey, opts2);
+            const res = internal.sign(M, secretKey, {
+              extraEntropy: opts2.extraEntropy,
+              externalMu: false
+            });
             cleanBytes(M);
             return res;
           },
           verify: (sig, msg, publicKey, opts2 = {}) => {
-            validateVerOpts(opts2);
+            opts2 = validateVerOpts(opts2);
             abytesDoc(sig, void 0, "signature");
-            return internal.verify(sig, getMessagePrehash(rawHash, msg, opts2.context), publicKey);
+            return internal.verify(sig, getMessagePrehash(rawHash, msg, opts2.context), publicKey, {
+              externalMu: false
+            });
           }
         });
       }
@@ -11153,7 +11138,7 @@ THE SOFTWARE.</pre></details>
   async function getCiphersuiteImpl(cs, provider = defaultCryptoProvider) {
     return provider.getCiphersuiteImpl(cs);
   }
-  var __create2, __defProp2, __getOwnPropDesc2, __getOwnPropNames2, __getProtoOf2, __hasOwnProp2, __require2, __commonJS2, __copyProps2, __toESM2, require_crypto, require_chacha20poly1305, require_chacha, require_node_crypto, require_dhkem_x448, require_ml_kem, require_hybridkem_x_wing, require_ed25519, require_ed448, require_nist, require_ml_dsa, encVoid, MlsError, ValidationError, UnavailableGenerationError, CodecError, UsageError, DependencyError, CryptoVerificationError, CryptoError, InternalError, uint8Encoder, encodeUint8, decodeUint8, uint16Encoder, encodeUint16, decodeUint16, uint32Encoder, encodeUint32, decodeUint32, uint64Encoder, encodeUint64, decodeUint64, varLenDataEncoder, decodeVarLenData, ciphersuites, ciphersuiteEncoder, encodeCiphersuite, decodeCiphersuite, ciphersuiteValues, defaultExtensionTypes, defaultExtensionTypeEncoder, encodeDefaultExtensionType, decodeDefaultExtensionType, extensionTypeEncoder, encodeExtensionType, decodeExtensionType, extensionEncoder, encodeExtension, decodeExtension, encodeSignContent, protocolVersions, protocolVersionEncoder, encodeProtocolVersion, decodeProtocolVersion, credentialTypes, credentialTypeEncoder, encodeCredentialType, decodeCredentialType, capabilitiesEncoder, encodeCapabilities, decodeCapabilities, credentialBasicEncoder, encodeCredentialBasic, credentialX509Encoder, encodeCredentialX509, credentialCustomEncoder, encodeCredentialCustom, credentialEncoder, encodeCredential, decodeCredentialBasic, decodeCredentialX509, decodeCredential, leafNodeSources, leafNodeSourceEncoder, encodeLeafNodeSource, decodeLeafNodeSource, lifetimeEncoder, encodeLifetime, decodeLifetime, leafNodeDataEncoder, encodeLeafNodeData, decodeLeafNodeData, leafNodeInfoKeyPackageEncoder, encodeLeafNodeInfoKeyPackage, leafNodeInfoUpdateOmittedEncoder, encodeLeafNodeInfoUpdateOmitted, leafNodeInfoCommitOmittedEncoder, encodeLeafNodeInfoCommitOmitted, leafNodeInfoOmittedEncoder, encodeLeafNodeInfoOmitted, decodeLeafNodeInfoKeyPackage, decodeLeafNodeInfoUpdateOmitted, decodeLeafNodeInfoCommitOmitted, decodeLeafNodeInfoOmitted, leafNodeInfoUpdateEncoder, encodeLeafNodeInfoUpdate, leafNodeInfoCommitEncoder, encodeLeafNodeInfoCommit, leafNodeInfoEncoder, encodeLeafNodeInfo, decodeLeafNodeInfoUpdate, decodeLeafNodeInfoCommit, decodeLeafNodeInfo, leafNodeTBSEncoder, encodeLeafNodeTBS, leafNodeEncoder, encodeLeafNode, decodeLeafNode, decodeLeafNodeKeyPackage, decodeLeafNodeCommit, decodeLeafNodeUpdate, keyPackageTBSEncoder, encodeKeyPackageTBS, decodeKeyPackageTBS, keyPackageEncoder, encodeKeyPackage, decodeKeyPackage, pskTypes, pskTypeEncoder, encodePskType, decodePskType, resumptionPSKUsages, resumptionPSKUsageEncoder, encodeResumptionPSKUsage, decodeResumptionPSKUsage, encodePskInfoExternal, encodePskInfoResumption, decodePskInfoResumption, pskInfoEncoder, encodePskInfo, decodePskInfo, pskIdEncoder, encodePskId, decodePskId, pskLabelEncoder, encodePskLabel, decodePskLabel, defaultProposalTypes, defaultProposalTypeEncoder, encodeDefaultProposalType, decodeDefaultProposalType, addEncoder, encodeAdd, decodeAdd, updateEncoder, encodeUpdate, decodeUpdate, removeEncoder, encodeRemove, decodeRemove, pskEncoder, encodePSK, decodePSK, reinitEncoder, encodeReinit, decodeReinit, externalInitEncoder, encodeExternalInit, decodeExternalInit, groupContextExtensionsEncoder, encodeGroupContextExtensions, decodeGroupContextExtensions, proposalAddEncoder, encodeProposalAdd, proposalUpdateEncoder, encodeProposalUpdate, proposalRemoveEncoder, encodeProposalRemove, proposalPSKEncoder, encodeProposalPSK, proposalReinitEncoder, encodeProposalReinit, proposalExternalInitEncoder, encodeProposalExternalInit, proposalGroupContextExtensionsEncoder, encodeProposalGroupContextExtensions, proposalCustomEncoder, encodeProposalCustom, proposalEncoder, encodeProposal, decodeProposalAdd, decodeProposalUpdate, decodeProposalRemove, decodeProposalPSK, decodeProposalReinit, decodeProposalExternalInit, decodeProposalGroupContextExtensions, decodeProposal, proposalOrRefTypes, proposalOrRefTypeEncoder, encodeProposalOrRefType, decodeProposalOrRefType, proposalOrRefProposalEncoder, encodeProposalOrRefProposal, proposalOrRefProposalRefEncoder, encodeProposalOrRefProposalRef, proposalOrRefEncoder, encodeProposalOrRef, decodeProposalOrRef, groupContextEncoder, encodeGroupContext, decodeGroupContext, nodeTypes, nodeTypeEncoder, encodeNodeType, decodeNodeType, parentNodeEncoder, encodeParentNode, decodeParentNode, nodeEncoder, encodeNode, decodeNode, ratchetTreeEncoder, encodeRatchetTree, decodeRatchetTree, leafNodeHashInputEncoder, encodeLeafNodeHashInput, decodeLeafNodeHashInput, parentNodeHashInputEncoder, encodeParentNodeHashInput, decodeParentNodeHashInput, treeHashInputEncoder, encodeTreeHashInput, decodeTreeHashInput, parentHashInputEncoder, encodeParentHashInput, decodeParentHashInput, hpkeCiphertextEncoder, encodeHpkeCiphertext, decodeHpkeCiphertext, updatePathNodeEncoder, encodeUpdatePathNode, decodeUpdatePathNode, updatePathEncoder, encodeUpdatePath, decodeUpdatePath, commitEncoder, encodeCommit, decodeCommit, contentTypes, contentTypeEncoder, encodeContentType, decodeContentType, wireformats, wireformatEncoder, encodeWireformat, decodeWireformat, senderTypes, senderTypeEncoder, encodeSenderType, decodeSenderType, senderEncoder, encodeSender, decodeSender, reuseGuardEncoder, encodeReuseGuard, decodeReuseGuard, senderDataEncoder, encodeSenderData, decodeSenderData, senderDataAADEncoder, encodeSenderDataAAD, decodeSenderDataAAD, framedContentApplicationDataEncoder, encodeFramedContentApplicationData, framedContentProposalDataEncoder, encodeFramedContentProposalData, framedContentCommitDataEncoder, encodeFramedContentCommitData, framedContentInfoEncoder, encodeFramedContentInfo, decodeFramedContentApplicationData, decodeFramedContentProposalData, decodeFramedContentCommitData, decodeFramedContentInfo, framedContentEncoder, encodeFramedContent, decodeFramedContent, senderInfoEncoder, encodeSenderInfo, framedContentTBSEncoder, encodeFramedContentTBS, encodeFramedContentAuthDataContent, encodeFramedContentAuthDataCommit, framedContentAuthDataEncoder, encodeFramedContentAuthData, decodeFramedContentAuthDataCommit, authenticatedContentEncoder, encodeAuthenticatedContent, decodeAuthenticatedContent, authenticatedContentTBMEncoder, encodeAuthenticatedContentTBM, groupInfoTBSEncoder, encodeGroupInfoTBS, decodeGroupInfoTBS, groupInfoEncoder, encodeGroupInfo, decodeGroupInfo, keyScheduleEncoder, encodeKeySchedule, decodeKeySchedule, generationKeyEncoder, decodeGenerationKey, generationSecretEncoder, decodeGenerationSecret, secretTreeNodeEncoder, decodeSecretTreeNode, secretTreeEncoder, decodeSecretTree, confirmedTranscriptHashInputEncoder, encodeConfirmedTranscriptHashInput, decodeConfirmedTranscriptHashInput, groupSecretsEncoder, encodeGroupSecrets, decodeGroupSecrets, encryptedGroupSecretsEncoder, encodeEncryptedGroupSecrets, decodeEncryptedGroupSecrets, welcomeEncoder, encodeWelcome, decodeWelcome, privateKeyPathEncoder, decodePrivateKeyPath, proposalWithSenderEncoder, decodeProposalWithSender, unappliedProposalsEncoder, decodeUnappliedProposals, emptyPskIndex, requiredCapabilitiesEncoder, encodeRequiredCapabilities, decodeRequiredCapabilities, defaultAuthenticationService, defaultKeyPackageEqualityConfig, defaultKeyRetentionConfig, defaultLifetimeConfig, defaultPaddingConfig, defaultClientConfig, externalSenderEncoder, encodeExternalSender, decodeExternalSender, stringEncoder, encodeString, decodeString, activeEncoder, suspendedPendingReinitEncoder, removedFromGroupEncoder, groupActiveStateEncoder, decodeGroupActiveState, epochReceiverDataEncoder, decodeEpochReceiverData, groupStateEncoder, encodeGroupState, decodeGroupState, groupStateEncoderWithoutTree, encodeGroupStateWithoutTree, emptyProposals, privateMessageEncoder, encodePrivateMessage, decodePrivateMessage, privateContentAADEncoder, encodePrivateContentAAD, decodePrivateContentAAD, publicMessageInfoEncoder, encodePublicMessageInfo, publicMessageEncoder, encodePublicMessage, decodePublicMessage, HpkeError, InvalidParamError, SerializeError, DeserializeError, EncapError, DecapError, ExportError, SealError, OpenError, MessageLimitReachedError, DeriveKeyPairError, NotSupportedError, NativeAlgorithm, INPUT_LENGTH_LIMIT, INFO_LENGTH_LIMIT, MINIMUM_PSK_LENGTH, EMPTY, SUITE_ID_HEADER_KEM, isCryptoKeyPair, _cryptoApi, HPKE_VERSION, HkdfNative, HkdfSha256Native, HkdfSha384Native, HkdfSha512Native, LABEL_EAE_PRK, LABEL_SHARED_SECRET, Dhkem, KEM_USAGES, LABEL_DKP_PRK, LABEL_SK, LABEL_CANDIDATE, EC_P_256, EC_P_384, EC_P_521, EcDhkemPrimitives, XCryptoKey, X_CURVE_X25519, XCurveNativeDhkemPrimitives, AEAD_USAGES, _endianTestBuffer, _endianTestBytes, isLE, _HMAC, hmac, U32_MASK64, _32n, _0n, _1n, _2n, _7n, _256n, _0x71n, _SHA3_IOTA, IOTAS, SHA3_IOTA_H, SHA3_IOTA_L, AesGcmContext, Aes128Gcm, Aes256Gcm, LABEL_SEC, clearContextSecrets, ExporterContextImpl, RecipientExporterContextImpl, SenderExporterContextImpl, EncryptionContextImpl, _locked, _a, Mutex, _mutex, _a2, RecipientContextImpl, _mutex2, _a3, SenderContextImpl, LABEL_BASE_NONCE, LABEL_EXP, LABEL_INFO_HASH, LABEL_KEY, LABEL_PSK_ID_HASH, LABEL_SECRET, SUITE_ID_HEADER_HPKE, CipherSuiteNative, DhkemP256HkdfSha256Native, DhkemP384HkdfSha384Native, DhkemP521HkdfSha512Native, CipherSuite, DhkemP256HkdfSha256, DhkemP384HkdfSha384, DhkemP521HkdfSha512, HkdfSha256, HkdfSha384, HkdfSha512, DhkemX25519HkdfSha256, MlKemError, N, Q, Q_INV, NTT_ZETAS, NTT_ZETAS_INV, U32_MASK642, _32n2, rotlSH2, rotlSL2, rotlBH2, rotlBL2, isLE2, swap32IfBE2, _0n2, _1n2, _2n2, _7n2, _256n2, _0x71n2, SHA3_PI, SHA3_ROTL, _SHA3_IOTA2, IOTAS2, SHA3_IOTA_H2, SHA3_IOTA_L2, rotlH, rotlL, Keccak, dntGlobals, dntGlobalThis, INV_2_28, INV_2_32, MlKemBase, BARRETT_V, MlKem768, INV_2_27, INV_2_31, HAS_SHARED_ARRAY_BUFFER, MlKemBase2, MlKem7682, U32_MASK643, _32n3, atitle, aobject, isLE3, swap32IfBE3, oidNist3, _0n3, _1n3, _2n3, _7n3, _256n3, _0x71n3, SHA3_PI2, SHA3_ROTL2, _SHA3_IOTA3, IOTAS3, SHA3_IOTA_H3, SHA3_IOTA_L3, rotlSH3, rotlSL3, rotlBH3, rotlBL3, rotlH2, rotlL2, B, Keccak2, genShake, shake1283, shake2563, ascii, hpkeVersion, deriveKeyPairLabel, MlKem7683, defaultRng, atitle2, FFTCore, abytesDoc, randomBytes3, EMPTY2, oidNistP, genCrystals, createXofShake, XOF128, XOF256, N2, Q2, ROOT_OF_UNITY, F, D, GAMMA2_1, GAMMA2_2, PARAMS, newPoly, crystals, id, polyCoder, polyAdd, polySub, polyShiftl, polyChknorm, MultiplyNTTs, ml_dsa65, defaultCryptoProvider, mlsPublicMessageEncoder, encodeMlsPublicMessage, mlsWelcomeEncoder, encodeMlsWelcome, mlsPrivateMessageEncoder, encodeMlsPrivateMessage, mlsGroupInfoEncoder, encodeMlsGroupInfo, mlsKeyPackageEncoder, encodeMlsKeyPackage, mlsMessageContentEncoder, encodeMlsMessageContent, decodeMlsMessageContent, mlsMessageEncoder, encodeMlsMessage, decodeMlsMessage;
+  var __create2, __defProp2, __getOwnPropDesc2, __getOwnPropNames2, __getProtoOf2, __hasOwnProp2, __require2, __commonJS2, __copyProps2, __toESM2, require_crypto, require_chacha20poly1305, require_chacha, require_dhkem_x448, require_ml_kem, require_hybridkem_x_wing, require_ed25519, require_ed448, require_nist, require_ml_dsa, encVoid, MlsError, ValidationError, UnavailableGenerationError, CodecError, UsageError, DependencyError, CryptoVerificationError, CryptoError, InternalError, uint8Encoder, encodeUint8, decodeUint8, uint16Encoder, encodeUint16, decodeUint16, uint32Encoder, encodeUint32, decodeUint32, uint64Encoder, encodeUint64, decodeUint64, varLenDataEncoder, decodeVarLenData, ciphersuites, ciphersuiteEncoder, encodeCiphersuite, decodeCiphersuite, ciphersuiteValues, defaultExtensionTypes, defaultExtensionTypeEncoder, encodeDefaultExtensionType, decodeDefaultExtensionType, extensionTypeEncoder, encodeExtensionType, decodeExtensionType, extensionEncoder, encodeExtension, decodeExtension, encodeSignContent, protocolVersions, protocolVersionEncoder, encodeProtocolVersion, decodeProtocolVersion, credentialTypes, credentialTypeEncoder, encodeCredentialType, decodeCredentialType, capabilitiesEncoder, encodeCapabilities, decodeCapabilities, credentialBasicEncoder, encodeCredentialBasic, credentialX509Encoder, encodeCredentialX509, credentialCustomEncoder, encodeCredentialCustom, credentialEncoder, encodeCredential, decodeCredentialBasic, decodeCredentialX509, decodeCredential, leafNodeSources, leafNodeSourceEncoder, encodeLeafNodeSource, decodeLeafNodeSource, lifetimeEncoder, encodeLifetime, decodeLifetime, leafNodeDataEncoder, encodeLeafNodeData, decodeLeafNodeData, leafNodeInfoKeyPackageEncoder, encodeLeafNodeInfoKeyPackage, leafNodeInfoUpdateOmittedEncoder, encodeLeafNodeInfoUpdateOmitted, leafNodeInfoCommitOmittedEncoder, encodeLeafNodeInfoCommitOmitted, leafNodeInfoOmittedEncoder, encodeLeafNodeInfoOmitted, decodeLeafNodeInfoKeyPackage, decodeLeafNodeInfoUpdateOmitted, decodeLeafNodeInfoCommitOmitted, decodeLeafNodeInfoOmitted, leafNodeInfoUpdateEncoder, encodeLeafNodeInfoUpdate, leafNodeInfoCommitEncoder, encodeLeafNodeInfoCommit, leafNodeInfoEncoder, encodeLeafNodeInfo, decodeLeafNodeInfoUpdate, decodeLeafNodeInfoCommit, decodeLeafNodeInfo, leafNodeTBSEncoder, encodeLeafNodeTBS, leafNodeEncoder, encodeLeafNode, decodeLeafNode, decodeLeafNodeKeyPackage, decodeLeafNodeCommit, decodeLeafNodeUpdate, keyPackageTBSEncoder, encodeKeyPackageTBS, decodeKeyPackageTBS, keyPackageEncoder, encodeKeyPackage, decodeKeyPackage, pskTypes, pskTypeEncoder, encodePskType, decodePskType, resumptionPSKUsages, resumptionPSKUsageEncoder, encodeResumptionPSKUsage, decodeResumptionPSKUsage, encodePskInfoExternal, encodePskInfoResumption, decodePskInfoResumption, pskInfoEncoder, encodePskInfo, decodePskInfo, pskIdEncoder, encodePskId, decodePskId, pskLabelEncoder, encodePskLabel, decodePskLabel, defaultProposalTypes, defaultProposalTypeEncoder, encodeDefaultProposalType, decodeDefaultProposalType, addEncoder, encodeAdd, decodeAdd, updateEncoder, encodeUpdate, decodeUpdate, removeEncoder, encodeRemove, decodeRemove, pskEncoder, encodePSK, decodePSK, reinitEncoder, encodeReinit, decodeReinit, externalInitEncoder, encodeExternalInit, decodeExternalInit, groupContextExtensionsEncoder, encodeGroupContextExtensions, decodeGroupContextExtensions, proposalAddEncoder, encodeProposalAdd, proposalUpdateEncoder, encodeProposalUpdate, proposalRemoveEncoder, encodeProposalRemove, proposalPSKEncoder, encodeProposalPSK, proposalReinitEncoder, encodeProposalReinit, proposalExternalInitEncoder, encodeProposalExternalInit, proposalGroupContextExtensionsEncoder, encodeProposalGroupContextExtensions, proposalCustomEncoder, encodeProposalCustom, proposalEncoder, encodeProposal, decodeProposalAdd, decodeProposalUpdate, decodeProposalRemove, decodeProposalPSK, decodeProposalReinit, decodeProposalExternalInit, decodeProposalGroupContextExtensions, decodeProposal, proposalOrRefTypes, proposalOrRefTypeEncoder, encodeProposalOrRefType, decodeProposalOrRefType, proposalOrRefProposalEncoder, encodeProposalOrRefProposal, proposalOrRefProposalRefEncoder, encodeProposalOrRefProposalRef, proposalOrRefEncoder, encodeProposalOrRef, decodeProposalOrRef, groupContextEncoder, encodeGroupContext, decodeGroupContext, nodeTypes, nodeTypeEncoder, encodeNodeType, decodeNodeType, parentNodeEncoder, encodeParentNode, decodeParentNode, nodeEncoder, encodeNode, decodeNode, ratchetTreeEncoder, encodeRatchetTree, decodeRatchetTree, leafNodeHashInputEncoder, encodeLeafNodeHashInput, decodeLeafNodeHashInput, parentNodeHashInputEncoder, encodeParentNodeHashInput, decodeParentNodeHashInput, treeHashInputEncoder, encodeTreeHashInput, decodeTreeHashInput, parentHashInputEncoder, encodeParentHashInput, decodeParentHashInput, hpkeCiphertextEncoder, encodeHpkeCiphertext, decodeHpkeCiphertext, updatePathNodeEncoder, encodeUpdatePathNode, decodeUpdatePathNode, updatePathEncoder, encodeUpdatePath, decodeUpdatePath, commitEncoder, encodeCommit, decodeCommit, contentTypes, contentTypeEncoder, encodeContentType, decodeContentType, wireformats, wireformatEncoder, encodeWireformat, decodeWireformat, senderTypes, senderTypeEncoder, encodeSenderType, decodeSenderType, senderEncoder, encodeSender, decodeSender, reuseGuardEncoder, encodeReuseGuard, decodeReuseGuard, senderDataEncoder, encodeSenderData, decodeSenderData, senderDataAADEncoder, encodeSenderDataAAD, decodeSenderDataAAD, framedContentApplicationDataEncoder, encodeFramedContentApplicationData, framedContentProposalDataEncoder, encodeFramedContentProposalData, framedContentCommitDataEncoder, encodeFramedContentCommitData, framedContentInfoEncoder, encodeFramedContentInfo, decodeFramedContentApplicationData, decodeFramedContentProposalData, decodeFramedContentCommitData, decodeFramedContentInfo, framedContentEncoder, encodeFramedContent, decodeFramedContent, senderInfoEncoder, encodeSenderInfo, framedContentTBSEncoder, encodeFramedContentTBS, encodeFramedContentAuthDataContent, encodeFramedContentAuthDataCommit, framedContentAuthDataEncoder, encodeFramedContentAuthData, decodeFramedContentAuthDataCommit, authenticatedContentEncoder, encodeAuthenticatedContent, decodeAuthenticatedContent, authenticatedContentTBMEncoder, encodeAuthenticatedContentTBM, groupInfoTBSEncoder, encodeGroupInfoTBS, decodeGroupInfoTBS, groupInfoEncoder, encodeGroupInfo, decodeGroupInfo, keyScheduleEncoder, encodeKeySchedule, decodeKeySchedule, generationKeyEncoder, decodeGenerationKey, generationSecretEncoder, decodeGenerationSecret, secretTreeNodeEncoder, decodeSecretTreeNode, secretTreeEncoder, decodeSecretTree, confirmedTranscriptHashInputEncoder, encodeConfirmedTranscriptHashInput, decodeConfirmedTranscriptHashInput, groupSecretsEncoder, encodeGroupSecrets, decodeGroupSecrets, encryptedGroupSecretsEncoder, encodeEncryptedGroupSecrets, decodeEncryptedGroupSecrets, welcomeEncoder, encodeWelcome, decodeWelcome, privateKeyPathEncoder, decodePrivateKeyPath, proposalWithSenderEncoder, decodeProposalWithSender, unappliedProposalsEncoder, decodeUnappliedProposals, emptyPskIndex, requiredCapabilitiesEncoder, encodeRequiredCapabilities, decodeRequiredCapabilities, defaultAuthenticationService, defaultKeyPackageEqualityConfig, defaultKeyRetentionConfig, defaultLifetimeConfig, defaultPaddingConfig, defaultClientConfig, externalSenderEncoder, encodeExternalSender, decodeExternalSender, stringEncoder, encodeString, decodeString, activeEncoder, suspendedPendingReinitEncoder, removedFromGroupEncoder, groupActiveStateEncoder, decodeGroupActiveState, epochReceiverDataEncoder, decodeEpochReceiverData, groupStateEncoder, encodeGroupState, decodeGroupState, groupStateEncoderWithoutTree, encodeGroupStateWithoutTree, emptyProposals, privateMessageEncoder, encodePrivateMessage, decodePrivateMessage, privateContentAADEncoder, encodePrivateContentAAD, decodePrivateContentAAD, publicMessageInfoEncoder, encodePublicMessageInfo, publicMessageEncoder, encodePublicMessage, decodePublicMessage, HpkeError, InvalidParamError, SerializeError, DeserializeError, EncapError, DecapError, ExportError, SealError, OpenError, MessageLimitReachedError, DeriveKeyPairError, NotSupportedError, NativeAlgorithm, INPUT_LENGTH_LIMIT, INFO_LENGTH_LIMIT, MINIMUM_PSK_LENGTH, EMPTY, SUITE_ID_HEADER_KEM, isCryptoKeyPair, _cryptoApi, HPKE_VERSION, HkdfNative, HkdfSha256Native, HkdfSha384Native, HkdfSha512Native, LABEL_EAE_PRK, LABEL_SHARED_SECRET, Dhkem, KEM_USAGES, LABEL_DKP_PRK, LABEL_SK, LABEL_CANDIDATE, EC_P_256, EC_P_384, EC_P_521, EcDhkemPrimitives, XCryptoKey, X_CURVE_X25519, XCurveNativeDhkemPrimitives, AEAD_USAGES, _endianTestBuffer, _endianTestBytes, isLE, _HMAC, hmac, U32_MASK64, _32n, _0n, _1n, _2n, _7n, _256n, _0x71n, _SHA3_IOTA, IOTAS, SHA3_IOTA_H, SHA3_IOTA_L, AesGcmContext, Aes128Gcm, Aes256Gcm, LABEL_SEC, clearContextSecrets, ExporterContextImpl, RecipientExporterContextImpl, SenderExporterContextImpl, EncryptionContextImpl, _locked, _a, Mutex, _mutex, _a2, RecipientContextImpl, _mutex2, _a3, SenderContextImpl, LABEL_BASE_NONCE, LABEL_EXP, LABEL_INFO_HASH, LABEL_KEY, LABEL_PSK_ID_HASH, LABEL_SECRET, SUITE_ID_HEADER_HPKE, CipherSuiteNative, DhkemP256HkdfSha256Native, DhkemP384HkdfSha384Native, DhkemP521HkdfSha512Native, CipherSuite, DhkemP256HkdfSha256, DhkemP384HkdfSha384, DhkemP521HkdfSha512, HkdfSha256, HkdfSha384, HkdfSha512, DhkemX25519HkdfSha256, MlKemError, N, Q, Q_INV, NTT_ZETAS, NTT_ZETAS_INV, U32_MASK642, _32n2, rotlSH2, rotlSL2, rotlBH2, rotlBL2, isLE2, swap32IfBE2, _0n2, _1n2, _2n2, _7n2, _256n2, _0x71n2, SHA3_PI, SHA3_ROTL, _SHA3_IOTA2, IOTAS2, SHA3_IOTA_H2, SHA3_IOTA_L2, rotlH, rotlL, Keccak, INV_2_28, INV_2_32, MlKemBase, BARRETT_V, MlKem768, INV_2_27, INV_2_31, HAS_SHARED_ARRAY_BUFFER, MlKemBase2, MlKem7682, U32_MASK643, _32n3, atitle, aobject, aopts, isLE3, swap32IfBE3, hasHexBuiltin, hexes, oidNist3, _0n3, _1n3, _2n3, _7n3, _256n3, _0x71n3, SHA3_PI2, SHA3_ROTL2, _SHA3_IOTA3, IOTAS3, SHA3_IOTA_H3, SHA3_IOTA_L3, rotlSH3, rotlSL3, rotlBH3, rotlBL3, rotlH2, rotlL2, B, Keccak2, genShake, shake1283, shake2563, ascii, hpkeVersion, deriveKeyPairLabel, MlKem7683, defaultRng, atitle2, FFTCore, abytesDoc, randomBytes3, VER_OPT_KEYS, SIG_OPT_KEYS, EMPTY2, oidNistP, XOF_OID_OUTPUT_LEN, genCrystals, createXofShake, XOF128, XOF256, INTERNAL_SIG_OPT_KEYS, INTERNAL_VER_OPT_KEYS, N2, Q2, ROOT_OF_UNITY, F, D, GAMMA2_1, GAMMA2_2, PARAMS, newPoly, crystals, id, polyCoder, polyAdd, polySub, polyShiftl, polyChknorm, MultiplyNTTs, ml_dsa65, defaultCryptoProvider, mlsPublicMessageEncoder, encodeMlsPublicMessage, mlsWelcomeEncoder, encodeMlsWelcome, mlsPrivateMessageEncoder, encodeMlsPrivateMessage, mlsGroupInfoEncoder, encodeMlsGroupInfo, mlsKeyPackageEncoder, encodeMlsKeyPackage, mlsMessageContentEncoder, encodeMlsMessageContent, decodeMlsMessageContent, mlsMessageEncoder, encodeMlsMessage, decodeMlsMessage;
   var init_ts_mls_1_6_4 = __esm({
     "vendor/ts-mls-1.6.4.mjs"() {
       __create2 = Object.create;
@@ -11203,11 +11188,6 @@ THE SOFTWARE.</pre></details>
       });
       require_chacha = __commonJS2({
         "unsupported:@noble/ciphers/chacha.js"() {
-          throw new Error("This build requires browser Web Crypto and enables MLS suites 0x0001 and 0x0021");
-        }
-      });
-      require_node_crypto = __commonJS2({
-        "unsupported:node:crypto"() {
           throw new Error("This build requires browser Web Crypto and enables MLS suites 0x0001 and 0x0021");
         }
       });
@@ -15552,8 +15532,6 @@ THE SOFTWARE.</pre></details>
           return to;
         }
       };
-      dntGlobals = {};
-      dntGlobalThis = createMergeProxy(globalThis, dntGlobals);
       INV_2_28 = 1 / 268435456;
       INV_2_32 = 1 / 4294967296;
       MlKemBase = class {
@@ -15947,15 +15925,19 @@ THE SOFTWARE.</pre></details>
           }
         }
         /**
-         * Sets up the MlKemBase instance by loading the necessary crypto library.
-         * If the crypto library is already loaded, this method does nothing.
+         * Sets up the MlKemBase instance by binding the Web Crypto API.
+         * If the API is already bound, this method does nothing.
          * @returns {Promise<void>} A promise that resolves when the setup is complete.
          */
+        // deno-lint-ignore require-await
         async _setup() {
           if (this._api !== void 0) {
             return;
           }
-          this._api = await loadCrypto2();
+          if (globalThis.crypto === void 0) {
+            throw new Error("Web Crypto API is not available");
+          }
+          this._api = globalThis.crypto;
         }
         /**
          * Derives a key pair from a given seed.
@@ -16673,8 +16655,21 @@ THE SOFTWARE.</pre></details>
         if (value === null || typeof value !== "object" || Array.isArray(value))
           throw new TypeError((label === "object" ? "" : `"${label}" `) + "expected object, got type=" + typeof value);
       };
+      aopts = (value, label) => {
+        aobject(value, label);
+        const proto = Object.getPrototypeOf(value);
+        if (proto !== Object.prototype && proto !== null)
+          throw new TypeError(`"${label}" expected plain object`);
+        if (Object.hasOwn(value, "__proto__"))
+          throw new TypeError(`"${label}.__proto__" is not allowed`);
+      };
       isLE3 = /* @__PURE__ */ (() => new Uint8Array(new Uint32Array([287454020]).buffer)[0] === 68)();
       swap32IfBE3 = isLE3 ? (u) => u : byteSwap322;
+      hasHexBuiltin = /* @__PURE__ */ (() => (
+        // @ts-ignore
+        typeof Uint8Array.from([]).toHex === "function" && typeof Uint8Array.fromHex === "function"
+      ))();
+      hexes = /* @__PURE__ */ Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
       oidNist3 = (suffix) => ({
         // Current NIST hashAlgs suffixes used here fit in one DER subidentifier octet.
         // Larger suffix values would need base-128 OID encoding and a different length byte.
@@ -16931,8 +16926,21 @@ THE SOFTWARE.</pre></details>
       /*! noble-post-quantum - MIT License (c) 2024 Paul Miller (paulmillr.com) */
       abytesDoc = abytes3;
       randomBytes3 = randomBytes2;
+      VER_OPT_KEYS = /* @__PURE__ */ Object.freeze([
+        "context"
+      ]);
+      SIG_OPT_KEYS = /* @__PURE__ */ Object.freeze([
+        "context",
+        "extraEntropy"
+      ]);
       EMPTY2 = /* @__PURE__ */ Uint8Array.of();
       oidNistP = /* @__PURE__ */ Uint8Array.from([6, 9, 96, 134, 72, 1, 101, 3, 4, 2]);
+      XOF_OID_OUTPUT_LEN = /* @__PURE__ */ (() => ({
+        "060960864801650304020b": 32,
+        // id-shake128, SHAKE128(M, 256)
+        "060960864801650304020c": 64
+        // id-shake256, SHAKE256(M, 512)
+      }))();
       /*! noble-post-quantum - MIT License (c) 2024 Paul Miller (paulmillr.com) */
       genCrystals = (opts) => {
         const { newPoly: newPoly2, N: N3, Q: Q3, F: F2, ROOT_OF_UNITY: ROOT_OF_UNITY2, brvBits, isKyber } = opts;
@@ -17071,6 +17079,11 @@ THE SOFTWARE.</pre></details>
       XOF128 = /* @__PURE__ */ createXofShake(shake1283);
       XOF256 = /* @__PURE__ */ createXofShake(shake2563);
       /*! noble-post-quantum - MIT License (c) 2024 Paul Miller (paulmillr.com) */
+      INTERNAL_SIG_OPT_KEYS = /* @__PURE__ */ Object.freeze([
+        "extraEntropy",
+        "externalMu"
+      ]);
+      INTERNAL_VER_OPT_KEYS = /* @__PURE__ */ Object.freeze(["externalMu"]);
       N2 = 256;
       Q2 = 8380417;
       ROOT_OF_UNITY = 1753;

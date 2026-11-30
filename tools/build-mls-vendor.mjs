@@ -48,10 +48,10 @@ try {
 
   const mlkem = join(staging, "node_modules", "mlkem");
   const mlkemPackage = JSON.parse(await readFile(join(mlkem, "package.json"), "utf8"));
-  if (mlkemPackage.version !== "2.7.2") {
-    throw new Error("The ML-KEM cleanup patch requires mlkem 2.7.2");
+  if (mlkemPackage.version !== "3.0.0") {
+    throw new Error("The ML-KEM cleanup patch requires mlkem 3.0.0");
   }
-  run("patch", ["-p1", "-i", join(vendor, "mlkem-2.7.2-buffer-cleanup.patch")], { cwd: mlkem });
+  run("patch", ["-p1", "-i", join(vendor, "mlkem-3.0.0-buffer-cleanup.patch")], { cwd: mlkem });
 
   await writeFile(join(staging, "entry.ts"), `export { createGroup, joinGroupWithExtensions } from "./ts-mls/src/clientState.ts";
 export { createCommit } from "./ts-mls/src/createCommit.ts";

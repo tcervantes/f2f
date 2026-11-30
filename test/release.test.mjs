@@ -46,7 +46,7 @@ test('standalone client ships the same runtime notices an operator can publish',
   assert.match(notices, /curve25519-dalek 4\.1\.3/);
   assert.match(notices, /RollupJS Plugin Contributors/);
   assert.match(notices, /Evan Wallace/);
-  assert.match(notices, /mlkem 2\.7\.2/);
-  assert.match(notices, /package\/mlkem\/v\/2\.7\.2/);
-  assert.doesNotMatch(notices, /mlkem(?: |\/v\/)2\.7\.0/);
+  assert.match(notices, /mlkem 3\.0\.0/);
+  assert.match(notices, /package\/mlkem\/v\/3\.0\.0/);
+  assert.doesNotMatch(notices, /mlkem(?: |\/v\/)2\.7\./);
 });
