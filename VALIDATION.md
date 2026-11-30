@@ -1,6 +1,6 @@
 # Validation and limitations
 
-This document describes the verification scope of the Face-to-Face Text 1.0 implementation. It is not a certification or guarantee for every browser, device, network or deployment. The implementation was validated in November 2026; publication packaging corrects dependency attribution, documentation and license metadata without changing the application protocol or cryptographic bundles. Run the checks below against the source you intend to use.
+This document describes the verification scope of the Face-to-Face Text 1.0 implementation. It is not a certification or guarantee for every browser, device, network or deployment. The implementation was validated in November 2026; publication packaging corrects dependency attribution, documentation and license metadata without changing the application protocol or cryptographic bundles. A later [dependency update](#dependency-update) rebuilt the cryptographic bundles. Run the checks below against the source you intend to use.
 
 ## Reproduce the checks
 
@@ -47,6 +47,22 @@ See [vendor provenance](vendor/MLS.md) for reachable-path restrictions and upstr
 | Accessibility tree | Chromium exposed numbered roster, verification blocks and approval controls; not equivalent to actual assistive-technology testing. |
 
 Run [three-browser regression](tools/three-browser/README.md), [OpenMLS interoperability](tools/openmls-interop/README.md), and the [browser smoke test](README.md#validate) to repeat the relevant portions.
+
+## Dependency update
+
+After release validation, the cryptographic bundles were rebuilt with mlkem 3.0.0 (from 2.7.2), noble-post-quantum 0.7.1 (from 0.7.0), and noble-curves and noble-hashes 2.4.0 (from 2.3.0). The ML-KEM arithmetic is unchanged. The updates add option validation, clear secret-derived ML-DSA buffers on rejection retries, and remove the Node crypto fallback from mlkem. Differential tests showed identical ML-KEM and ML-DSA outputs for the old and new versions. No new security review was performed.
+
+| Scope | Evidence for the dependency update |
+| --- | --- |
+| Automated Node checks | Full suite passed (310 tests); the client HTML and both bundles rebuilt reproducibly. |
+| ML-KEM-768 differential | 3,000 seeds gave identical derived keys, fixed-seed encapsulations, shared secrets and implicit-rejection outputs for 9,000 tampered ciphertexts. The HPKE adapter (500 seeds) and the old and new MLS bundles (300 keys, cross-version seal and open) agreed. The draft-ietf-hpke-pq-05 vector passed. |
+| ML-DSA-65 differential | 1,200 seeded key generations and signatures were identical through the old and new bundles. 1,200 deterministic signatures, and 300 with a context, were identical between library versions, across 5,061 rejection retries. 5,000 random sign and verify round trips passed; the OpenSSL fixture verified and its context variant was rejected. |
+| OpenSSL cross-checks | ML-KEM public keys, decapsulation in both directions and implicit rejection for 500 seeds; ML-DSA verification of 500 signatures. |
+| Local three-browser lifecycle | Classical, post-quantum and post-quantum native WebRTC modes, two runs each. |
+| Independent MLS | Classical OpenMLS 0.8.1 and 0.9.2, and pinned post-quantum OpenMLS; both recipients join, match epoch authenticator and exchange records. |
+| Local browser smoke | Direct WebRTC pairing in classical and post-quantum modes against a local Worker. |
+
+Hosted Chromium, Safari, TURN relay and hosted pair extension-window runs were not repeated with the updated bundles. Those rows above apply to the earlier revision.
 
 ## Remaining assurance limits
 

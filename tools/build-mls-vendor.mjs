@@ -21,6 +21,19 @@ function run(command, args, options) {
   return result.stdout;
 }
 
+// Apply a patch only where it matches exactly. Fuzz is disabled, and an
+// offset or fuzz report fails the build so a dependency update cannot move a
+// hunk silently. Apple's patch reports offsets only with --verbose.
+function applyPatch(name, cwd) {
+  const result = spawnSync("patch", ["-p1", "--verbose", "--fuzz=0", "-i", join(vendor, name)],
+    { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  if (result.error) throw result.error;
+  const output = result.stdout + result.stderr;
+  if (result.status !== 0 || /fuzz|offset/i.test(output)) {
+    throw new Error(`${name} does not apply exactly:\n${output}`);
+  }
+}
+
 async function stage(checkout, commit, directory, paths) {
   const destination = join(staging, directory);
   await mkdir(destination);
@@ -36,12 +49,12 @@ try {
     "packages/core/mod.ts", "packages/core/src", "packages/common/mod.ts", "packages/common/src",
     "packages/ml-kem/mod.ts", "packages/ml-kem/src",
   ]);
-  run("patch", ["-p1", "-i", join(vendor, "ts-mls-profile.patch")], { cwd: join(staging, "ts-mls") });
+  applyPatch("ts-mls-profile.patch", join(staging, "ts-mls"));
 
-  run("patch", ["-p1", "-i", join(vendor, "ts-mls-post-quantum.patch")], { cwd: join(staging, "ts-mls") });
-  run("patch", ["-p1", "-i", join(vendor, "ts-mls-buffer-cleanup.patch")], { cwd: join(staging, "ts-mls") });
-  run("patch", ["-p1", "-i", join(vendor, "hpke-ml-kem-key-cleanup.patch")], { cwd: join(staging, "hpke") });
-  run("patch", ["-p1", "-i", join(vendor, "hpke-x25519-webkit.patch")], { cwd: join(staging, "hpke") });
+  applyPatch("ts-mls-post-quantum.patch", join(staging, "ts-mls"));
+  applyPatch("ts-mls-buffer-cleanup.patch", join(staging, "ts-mls"));
+  applyPatch("hpke-ml-kem-key-cleanup.patch", join(staging, "hpke"));
+  applyPatch("hpke-x25519-webkit.patch", join(staging, "hpke"));
 
   await Promise.all(["@noble", "mlkem"].map(dependency =>
     cp(join(nodeModules, dependency), join(staging, "node_modules", dependency), { recursive: true })));
@@ -51,7 +64,7 @@ try {
   if (mlkemPackage.version !== "3.0.0") {
     throw new Error("The ML-KEM cleanup patch requires mlkem 3.0.0");
   }
-  run("patch", ["-p1", "-i", join(vendor, "mlkem-3.0.0-buffer-cleanup.patch")], { cwd: mlkem });
+  applyPatch("mlkem-3.0.0-buffer-cleanup.patch", mlkem);
 
   await writeFile(join(staging, "entry.ts"), `export { createGroup, joinGroupWithExtensions } from "./ts-mls/src/clientState.ts";
 export { createCommit } from "./ts-mls/src/createCommit.ts";

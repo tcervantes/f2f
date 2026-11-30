@@ -28,7 +28,7 @@ index c494aeb..704f551 100644
 
      return {
        needsUpdatePath: true,
-@@ -956,6 +958,15 @@ export async function joinGroupWithExtensions(
+@@ -956,7 +958,16 @@ export async function joinGroupWithExtensions(
  ): Promise<[ClientState, Extension[], number]> {
    const keyPackageRef = await makeKeyPackageRef(keyPackage, cs.hash)
 -  const privKey = await cs.hpke.importPrivateKey(privateKeys.initPrivateKey)
@@ -47,6 +47,7 @@ index c494aeb..704f551 100644
 +  }
 +
    if (groupSecrets === undefined) throw new CodecError("Could not decode group secrets")
+ 
 @@ -1196,9 +1207,9 @@ export async function exportSecret(
    )
  }
