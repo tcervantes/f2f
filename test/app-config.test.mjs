@@ -55,7 +55,11 @@ test('operator configuration rejects unsafe or incomplete values', () => {
 test('operator text cannot take the place of the template script marker', () => {
   const html = configureApp(template, source, { APP_OPERATOR_NAME: 'Example /*__APP_JS__*/' });
   assert.match(html, /Example \/\*__APP_JS__\*\/ does not store conversation transcripts/);
-  assert.equal(html.match(/<script>([^]*?)<\/script>/)[1], source);
+  // Locate the single inline script by its exact delimiters; this reads generated HTML, it does not filter input.
+  const open = '<script>', close = '</script>';
+  const start = html.indexOf(open);
+  assert.ok(start >= 0 && html.indexOf(open, start + 1) === -1, 'expected exactly one inline script');
+  assert.equal(html.slice(start + open.length, html.indexOf(close, start)), source);
 });
 
 test('CSP origin accepts canonical DNS and IP hosts and rejects host delimiters', () => {

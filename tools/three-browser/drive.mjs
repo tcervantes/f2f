@@ -104,9 +104,12 @@ async function open() {
   });
   socket.addEventListener('message', ({ data }) => {
     const result = JSON.parse(data);
+    // Only replies to commands this driver sent carry one of its integer ids.
+    if (!Number.isSafeInteger(result.id)) return;
     const callback = peer.pending.get(result.id);
+    if (typeof callback !== 'function') return;
     peer.pending.delete(result.id);
-    callback?.(result);
+    callback(result);
   });
   const tab = await until(async () =>
     (await command(peer, 'Target.getTargets')).targetInfos.find(tab => tab.type === 'page'),
