@@ -8,21 +8,27 @@ updates:
       github-actions:
         patterns: ["*"]
 
-  # Cryptographic dependencies are pinned exactly and some carry
-  # version-specific patches in vendor/. Updates arrive individually so
-  # each can be reviewed; the reproducible-build check in CI fails until
-  # patches and public/index.html are regenerated for the new version.
+  # mlkem and the noble packages are inputs to tools/build-mls-vendor.mjs,
+  # which regenerates the committed vendor bundle by hand and requires the
+  # exact patched versions. CI does not run it, so a version bump here
+  # would pass CI without changing the shipped code. Update them together
+  # with the vendor bundle, patches and notices. Dependabot alerts still
+  # report vulnerabilities in these packages.
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: mlkem
+      - dependency-name: "@noble/post-quantum"
+      - dependency-name: "@noble/hashes"
 
+  # Test-only dependency of the three-browser regression, which CI does not run.
   - package-ecosystem: npm
     directory: /tools/three-browser
     schedule:
       interval: weekly
 
-  - package-ecosystem: cargo
-    directory: /tools/openmls-interop
-    schedule:
-      interval: weekly
+  # tools/openmls-interop pins the exact OpenMLS release used for the
+  # recorded interoperability validation and is not built in CI, so it has
+  # no version updates. Dependabot alerts still cover its Cargo.lock.
