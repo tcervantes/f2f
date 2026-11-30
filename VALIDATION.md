@@ -59,10 +59,10 @@ After release validation, the cryptographic bundles were rebuilt with mlkem 3.0.
 | ML-DSA-65 differential | 1,200 seeded key generations and signatures were identical through the old and new bundles. 1,200 deterministic signatures, and 300 with a context, were identical between library versions, across 5,061 rejection retries. 5,000 random sign and verify round trips passed; the OpenSSL fixture verified and its context variant was rejected. |
 | OpenSSL cross-checks | ML-KEM public keys, decapsulation in both directions and implicit rejection for 500 seeds; ML-DSA verification of 500 signatures. |
 | Local three-browser lifecycle | Classical, post-quantum and post-quantum native WebRTC modes, two runs each. |
-| Independent MLS | Classical OpenMLS 0.8.1 and 0.9.2, and pinned post-quantum OpenMLS; both recipients join, match epoch authenticator and exchange records. |
+| Independent MLS | Classical OpenMLS 0.9.2 and pinned post-quantum OpenMLS; both recipients join, match epoch authenticator and exchange records. |
 | Local browser smoke | Direct WebRTC pairing in classical and post-quantum modes against a local Worker. |
 
-Hosted Chromium, Safari, TURN relay and hosted pair extension-window runs were not repeated with the updated bundles. Those rows above apply to the earlier revision.
+Hosted Chromium, Safari, TURN relay and hosted pair extension-window runs were not repeated with the updated bundles. The Hosted Chromium, Hosted pair extension and Safari rows of [Browser and interoperability coverage](#browser-and-interoperability-coverage) apply to the earlier revision.
 
 ## Remaining assurance limits
 
