@@ -1,0 +1,212 @@
+diff --git a/esm/src/mlKemBase.d.ts b/esm/src/mlKemBase.d.ts
+--- a/esm/src/mlKemBase.d.ts
++++ b/esm/src/mlKemBase.d.ts
+@@ -91,16 +91,6 @@
+      */
+     protected _setup(): Promise<void>;
+     /**
+-     * Returns a Uint8Array seed for cryptographic operations.
+-     * If no seed is provided, a random seed of length 32 bytes is generated.
+-     * If a seed is provided, it must be exactly 32 bytes in length.
+-     *
+-     * @param seed - Optional seed for cryptographic operations.
+-     * @returns A Uint8Array seed.
+-     * @throws Error if the provided seed is not 32 bytes in length.
+-     */
+-    private _getSeed;
+-    /**
+      * Derives a key pair from a given seed.
+      *
+      * @param seed - The seed used for key derivation.
+@@ -111,7 +101,8 @@
+      * Derives a CPA key pair using the provided CPA seed.
+      *
+      * @param cpaSeed - The CPA seed used for key derivation.
+-     * @returns An array containing the public key and private key.
++     * @param privKey - The destination for the serialized CPA private key.
++     * @returns The public key.
+      */
+     private _deriveCpaKeyPair;
+     /**
+diff --git a/esm/src/mlKemBase.js b/esm/src/mlKemBase.js
+--- a/esm/src/mlKemBase.js
++++ b/esm/src/mlKemBase.js
+@@ -409,21 +409,26 @@
+         }
+     }
+     _encapCore(pk, seed) {
+-        let m;
++        let randomSeed;
+         try {
+             // validate key type; the modulo is checked in `_encap`.
+             if (pk.length !== 384 * this._k + 32) {
+                 throw new Error("invalid encapsulation key");
+             }
+-            m = this._getSeed(seed);
++            if (seed == undefined) {
++                randomSeed = new Uint8Array(32);
++                this._api.getRandomValues(randomSeed);
++            }
++            const m = seed ?? randomSeed;
++            if (m.byteLength !== 32) {
++                throw new Error("seed must be 32 bytes in length");
++            }
+             const [k, r] = this._g(m, this._h(pk));
+             this._encap(pk, m, r);
+             return [this._bufCt.slice(), k.slice()];
+         }
+         finally {
+-            // only wipe a message we generated; a supplied seed belongs to the caller
+-            if (m !== seed)
+-                m?.fill(0);
++            randomSeed?.fill(0);
+             this._zeroPool();
+         }
+     }
+@@ -481,26 +486,6 @@
+         this._api = await loadCrypto();
+     }
+     /**
+-     * Returns a Uint8Array seed for cryptographic operations.
+-     * If no seed is provided, a random seed of length 32 bytes is generated.
+-     * If a seed is provided, it must be exactly 32 bytes in length.
+-     *
+-     * @param seed - Optional seed for cryptographic operations.
+-     * @returns A Uint8Array seed.
+-     * @throws Error if the provided seed is not 32 bytes in length.
+-     */
+-    _getSeed(seed) {
+-        if (seed == undefined) {
+-            const s = new Uint8Array(32);
+-            this._api.getRandomValues(s);
+-            return s;
+-        }
+-        if (seed.byteLength !== 32) {
+-            throw new Error("seed must be 32 bytes in length");
+-        }
+-        return seed;
+-    }
+-    /**
+      * Derives a key pair from a given seed.
+      *
+      * @param seed - The seed used for key derivation.
+@@ -509,16 +494,19 @@
+     _deriveKeyPair(seed) {
+         const cpaSeed = seed.subarray(0, 32);
+         const z = seed.subarray(32, 64);
+-        const [pk, skBody] = this._deriveCpaKeyPair(cpaSeed);
+-        const pkh = this._h(pk);
+         const sk = new Uint8Array(this._skSize + this._pkSize + 64);
+-        sk.set(skBody, 0);
+-        // sk now carries the secret vector; do not leave a second copy behind
+-        skBody.fill(0);
+-        sk.set(pk, this._skSize);
+-        sk.set(pkh, this._skSize + this._pkSize);
+-        sk.set(z, this._skSize + this._pkSize + 32);
+-        return [pk, sk];
++        try {
++            const pk = this._deriveCpaKeyPair(cpaSeed, sk.subarray(0, this._skSize));
++            const pkh = this._h(pk);
++            sk.set(pk, this._skSize);
++            sk.set(pkh, this._skSize + this._pkSize);
++            sk.set(z, this._skSize + this._pkSize + 32);
++            return [pk, sk];
++        }
++        catch (e) {
++            sk.fill(0);
++            throw e;
++        }
+     }
+     // indcpaKeyGen generates public and private keys for the CPA-secure
+     // public-key encryption scheme underlying ML-KEM.
+@@ -526,9 +514,10 @@
+      * Derives a CPA key pair using the provided CPA seed.
+      *
+      * @param cpaSeed - The CPA seed used for key derivation.
+-     * @returns An array containing the public key and private key.
+-     */
+-    _deriveCpaKeyPair(cpaSeed) {
++     * @param privKey - The destination for the serialized CPA private key.
++     * @returns The public key.
++     */
++    _deriveCpaKeyPair(cpaSeed, privKey) {
+         const [publicSeed, noiseSeed] = this._g(cpaSeed, this._kBuf);
+         const a = this._sampleMatrix(publicSeed, false);
+         const s = this._sampleNoise1(noiseSeed, 0, this._k);
+@@ -557,11 +546,10 @@
+         pubKey.set(publicSeed, this._skSize);
+         // PRIVATE KEY
+         // turn polynomials into byte arrays
+-        const privKey = new Uint8Array(this._skSize);
+         for (let i = 0; i < this._k; i++) {
+             this._polyToBytes(privKey, i * 384, s[i]);
+         }
+-        return [pubKey, privKey];
++        return pubKey;
+     }
+     // _encap is the encapsulation function of the CPA-secure
+     // public-key encryption scheme underlying ML-KEM.
+@@ -602,14 +590,17 @@
+             u[i] = reduce(u[i]);
+         }
+         // v = tHat*r + e2 + m
+-        const m = polyFromMsg(msg);
+         let v = multiply(tHat, r);
+         v = nttInverse(v);
+         v = add(v, e2);
+-        v = add(v, m);
+-        // m is the message spread over a polynomial and determines the shared
+-        // secret just as msg does
+-        m.fill(0);
++        const m = polyFromMsg(msg);
++        try {
++            v = add(v, m);
++        }
++        finally {
++            // m determines the shared secret just as msg does.
++            m.fill(0);
++        }
+         v = reduce(v);
+         // compress into pre-allocated ciphertext buffer
+         this._compressU(this._bufCt.subarray(0, this._compressedUSize), u);
+@@ -629,22 +620,24 @@
+         // extract ciphertext
+         const u = this._decompressU(ct.subarray(0, this._compressedUSize));
+         const v = this._decompressV(ct.subarray(this._compressedUSize));
+-        const privateKeyPolyvec = this._polyvecFromBytes(sk);
+-        for (let i = 0; i < this._k; i++) {
+-            u[i] = ntt(u[i]);
+-        }
+-        let mp = multiply(privateKeyPolyvec, u);
+-        mp = nttInverse(mp);
+-        mp = subtract(v, mp);
+-        mp = reduce(mp);
+-        const msg = polyToMsg(mp);
+-        // subtract() returns v mutated in place, so mp aliases it and this wipes
+-        // the recovered noisy plaintext along with the decompressed ciphertext
+-        for (let i = 0; i < this._k; i++) {
+-            u[i].fill(0);
+-        }
+-        v.fill(0);
+-        return msg;
++        try {
++            const privateKeyPolyvec = this._polyvecFromBytes(sk);
++            for (let i = 0; i < this._k; i++) {
++                u[i] = ntt(u[i]);
++            }
++            let mp = multiply(privateKeyPolyvec, u);
++            mp = nttInverse(mp);
++            mp = subtract(v, mp);
++            mp = reduce(mp);
++            return polyToMsg(mp);
++        }
++        finally {
++            // subtract() mutates v to hold the recovered message polynomial.
++            for (let i = 0; i < this._k; i++) {
++                u[i].fill(0);
++            }
++            v.fill(0);
++        }
+     }
+     // generateMatrixA deterministically generates a matrix `A` (or the transpose of `A`)
+     // from a seed. Entries of the matrix are polynomials that look uniformly random.

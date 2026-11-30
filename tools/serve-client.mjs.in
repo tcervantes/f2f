@@ -1,0 +1,23 @@
+const compressedHtml = '__GZIP_HTML__';
+
+export function serveClient(request) {
+  const path = new URL(request.url).pathname;
+  if (path !== '/' && path !== '/index.html') {
+    return new Response('Page not found', {status: 404});
+  }
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response(null, {status: 405, headers: {Allow: 'GET, HEAD'}});
+  }
+  const headers = {
+    'Content-Security-Policy': "frame-ancestors 'none'",
+    'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Content-Type': 'text/html; charset=utf-8',
+  };
+  const body = request.method === 'HEAD' ? null
+    : new Blob([Uint8Array.from(atob(compressedHtml), char => char.charCodeAt(0))])
+      .stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(body, {headers});
+}

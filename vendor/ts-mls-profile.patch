@@ -1,0 +1,2391 @@
+diff --git a/src/clientState.ts b/src/clientState.ts
+index 35594d4..c494aeb 100644
+--- a/src/clientState.ts
++++ b/src/clientState.ts
+@@ -32,6 +32,7 @@ import {
+   directPath,
+   isLeaf,
+   LeafIndex,
++  NodeIndex,
+   leafToNodeIndex,
+   leafWidth,
+   nodeToLeafIndex,
+@@ -56,7 +57,7 @@ import {
+   Reinit,
+   Remove,
+ } from "./proposal.js"
+-import { pathToRoot } from "./pathSecrets.js"
++import { pathToRoot, wipeDerivedPathSecrets } from "./pathSecrets.js"
+ import {
+   PrivateKeyPath,
+   decodePrivateKeyPath,
+@@ -100,7 +101,6 @@ import { LifetimeConfig } from "./lifetimeConfig.js"
+ import { KeyPackageEqualityConfig } from "./keyPackageEqualityConfig.js"
+ import { ClientConfig, defaultClientConfig } from "./clientConfig.js"
+ import { decodeExternalSender } from "./externalSender.js"
+-import { arraysEqual } from "./util/array.js"
+ import { BufferEncoder, contramapBufferEncoders, encode, Encoder } from "./codec/tlsEncoder.js"
+ import { CredentialTypeName } from "./credentialType.js"
+ import { bigintMapEncoder, decodeBigintMap, decodeVarLenData, varLenDataEncoder } from "./codec/variableLength.js"
+@@ -511,24 +511,8 @@ export async function validateRatchetTree(
+       if (hpkeKeys.has(hpkeKey)) return new ValidationError("hpke keys not unique")
+       else hpkeKeys.add(hpkeKey)
+
+-      for (const unmergedLeaf of n.parent.unmergedLeaves) {
+-        const leafIndex = toLeafIndex(unmergedLeaf)
+-        const dp = directPath(leafToNodeIndex(leafIndex), leafWidth(tree.length))
+-        const nodeIndex = leafToNodeIndex(leafIndex)
+-        if (tree[nodeIndex]?.nodeType !== "leaf" && !dp.includes(toNodeIndex(i)))
+-          return new ValidationError("Unmerged leaf did not represent a non-blank descendant leaf node")
+-
+-        for (const parentIdx of dp) {
+-          const dpNode = tree[parentIdx]
+-
+-          if (dpNode !== undefined) {
+-            if (dpNode.nodeType !== "parent") return new InternalError("Expected parent node")
+-
+-            if (!arraysEqual(dpNode.parent.unmergedLeaves, n.parent.unmergedLeaves))
+-              return new ValidationError("non-blank intermediate node must list leaf node in its unmerged_leaves")
+-          }
+-        }
+-      }
++      const err = validateUnmergedLeaves(tree, nodeIndex, n.parent.unmergedLeaves)
++      if (err !== undefined) return err
+     }
+   }
+
+@@ -549,6 +533,38 @@ export async function validateRatchetTree(
+     return new ValidationError("Unable to verify tree hash")
+ }
+
++function validateUnmergedLeaves(
++  tree: RatchetTree,
++  parentIndex: NodeIndex,
++  unmergedLeaves: number[],
++): MlsError | undefined {
++  let previous = -1
++  for (const unmergedLeaf of unmergedLeaves) {
++    if (unmergedLeaf <= previous) return new ValidationError("Unmerged leaves must be strictly increasing")
++    const err = validateUnmergedLeaf(tree, parentIndex, unmergedLeaf)
++    if (err !== undefined) return err
++    previous = unmergedLeaf
++  }
++}
++
++function validateUnmergedLeaf(tree: RatchetTree, parentIndex: NodeIndex, unmergedLeaf: number): MlsError | undefined {
++  const leafIndex = leafToNodeIndex(toLeafIndex(unmergedLeaf))
++  const invalidLeaf = "Unmerged leaf did not represent a non-blank descendant leaf node"
++  if (tree[leafIndex]?.nodeType !== "leaf") return new ValidationError(invalidLeaf)
++
++  const path = directPath(leafIndex, leafWidth(tree.length))
++  const parentPosition = path.indexOf(parentIndex)
++  if (parentPosition === -1) return new ValidationError(invalidLeaf)
++
++  for (const intermediate of path.slice(0, parentPosition)) {
++    const node = tree[intermediate]
++    if (node === undefined) continue
++    if (node.nodeType !== "parent") return new InternalError("Expected parent node")
++    if (!node.parent.unmergedLeaves.includes(unmergedLeaf))
++      return new ValidationError("Non-blank intermediate node must list the unmerged leaf")
++  }
++}
++
+ export async function validateLeafNodeUpdateOrCommit(
+   leafNode: LeafNodeCommit | LeafNodeUpdate,
+   leafIndex: number,
+@@ -608,7 +624,7 @@ async function validateLeafNodeKeyPackage(
+   //verify lifetime
+   if (sentByClient || config.validateLifetimeOnReceive) {
+     if (leafNode.leafNodeSource === "key_package") {
+-      const currentTime = BigInt(Math.floor(Date.now() / 1000))
++      const currentTime = BigInt(Math.floor((config.now?.() ?? Date.now()) / 1000))
+       if (leafNode.lifetime.notBefore > currentTime || leafNode.lifetime.notAfter < currentTime)
+         return new ValidationError("Current time not within Lifetime")
+     }
+@@ -937,7 +953,7 @@ export async function joinGroupWithExtensions(
+   ratchetTree?: RatchetTree,
+   resumingFromState?: ClientState,
+   clientConfig: ClientConfig = defaultClientConfig,
+-): Promise<[ClientState, Extension[]]> {
++): Promise<[ClientState, Extension[], number]> {
+   const keyPackageRef = await makeKeyPackageRef(keyPackage, cs.hash)
+   const privKey = await cs.hpke.importPrivateKey(privateKeys.initPrivateKey)
+   const groupSecrets = await decryptGroupSecrets(privKey, keyPackageRef, welcome, cs.hpke)
+@@ -946,141 +962,159 @@ export async function joinGroupWithExtensions(
+
+   const zeroes: Uint8Array = new Uint8Array(cs.kdf.size)
+
+-  const [pskSecret, pskIds] = await accumulatePskSecret(groupSecrets.psks, pskSearch, cs, zeroes)
++  let pskSecret: Uint8Array | undefined
++  let receivedPath: PrivateKeyPath | undefined
++  let pendingSchedule: Awaited<ReturnType<typeof deriveKeySchedule>> | undefined
++  let transferred = false
++  try {
++    const [accumulatedPsk, pskIds] = await accumulatePskSecret(groupSecrets.psks, pskSearch, cs, zeroes)
++    pskSecret = accumulatedPsk
+
+-  const gi = await decryptGroupInfo(welcome, groupSecrets.joinerSecret, pskSecret, cs)
+-  if (gi === undefined) throw new CodecError("Could not decode group info")
++    const gi = await decryptGroupInfo(welcome, groupSecrets.joinerSecret, pskSecret, cs)
++    if (gi === undefined) throw new CodecError("Could not decode group info")
+
+-  const resumptionPsk = pskIds.find((id) => id.psktype === "resumption")
+-  if (resumptionPsk !== undefined) {
+-    if (resumingFromState === undefined) throw new ValidationError("No prior state passed for resumption")
++    const resumptionPsk = pskIds.find((id) => id.psktype === "resumption")
++    if (resumptionPsk !== undefined) {
++      if (resumingFromState === undefined) throw new ValidationError("No prior state passed for resumption")
+
+-    if (resumptionPsk.pskEpoch !== resumingFromState.groupContext.epoch) throw new ValidationError("Epoch mismatch")
++      if (resumptionPsk.pskEpoch !== resumingFromState.groupContext.epoch) throw new ValidationError("Epoch mismatch")
+
+-    if (!constantTimeEqual(resumptionPsk.pskGroupId, resumingFromState.groupContext.groupId))
+-      throw new ValidationError("old groupId mismatch")
++      if (!constantTimeEqual(resumptionPsk.pskGroupId, resumingFromState.groupContext.groupId))
++        throw new ValidationError("old groupId mismatch")
+
+-    if (gi.groupContext.epoch !== 1n) throw new ValidationError("Resumption must be started at epoch 1")
++      if (gi.groupContext.epoch !== 1n) throw new ValidationError("Resumption must be started at epoch 1")
+
+-    if (resumptionPsk.usage === "reinit") {
+-      if (resumingFromState.groupActiveState.kind !== "suspendedPendingReinit")
+-        throw new ValidationError("Found reinit psk but no old suspended clientState")
++      if (resumptionPsk.usage === "reinit") {
++        if (resumingFromState.groupActiveState.kind !== "suspendedPendingReinit")
++          throw new ValidationError("Found reinit psk but no old suspended clientState")
+
+-      if (!constantTimeEqual(resumingFromState.groupActiveState.reinit.groupId, gi.groupContext.groupId))
+-        throw new ValidationError("new groupId mismatch")
++        if (!constantTimeEqual(resumingFromState.groupActiveState.reinit.groupId, gi.groupContext.groupId))
++          throw new ValidationError("new groupId mismatch")
+
+-      if (resumingFromState.groupActiveState.reinit.version !== gi.groupContext.version)
+-        throw new ValidationError("Version mismatch")
++        if (resumingFromState.groupActiveState.reinit.version !== gi.groupContext.version)
++          throw new ValidationError("Version mismatch")
+
+-      if (resumingFromState.groupActiveState.reinit.cipherSuite !== gi.groupContext.cipherSuite)
+-        throw new ValidationError("Ciphersuite mismatch")
++        if (resumingFromState.groupActiveState.reinit.cipherSuite !== gi.groupContext.cipherSuite)
++          throw new ValidationError("Ciphersuite mismatch")
+
+-      if (!extensionsEqual(resumingFromState.groupActiveState.reinit.extensions, gi.groupContext.extensions))
+-        throw new ValidationError("Extensions mismatch")
++        if (!extensionsEqual(resumingFromState.groupActiveState.reinit.extensions, gi.groupContext.extensions))
++          throw new ValidationError("Extensions mismatch")
++      }
+     }
+-  }
+
+-  const allExtensionsSupported = extensionsSupportedByCapabilities(
+-    gi.groupContext.extensions,
+-    keyPackage.leafNode.capabilities,
+-  )
+-  if (!allExtensionsSupported) throw new UsageError("client does not support every extension in the GroupContext")
+-
+-  const tree = ratchetTreeFromExtension(gi) ?? ratchetTree
++    const allExtensionsSupported = extensionsSupportedByCapabilities(
++      gi.groupContext.extensions,
++      keyPackage.leafNode.capabilities,
++    )
++    if (!allExtensionsSupported) throw new UsageError("client does not support every extension in the GroupContext")
+
+-  if (tree === undefined) throw new UsageError("No RatchetTree passed and no ratchet_tree extension")
++    const tree = ratchetTreeFromExtension(gi) ?? ratchetTree
+
+-  const signerNode = tree[leafToNodeIndex(toLeafIndex(gi.signer))]
++    if (tree === undefined) throw new UsageError("No RatchetTree passed and no ratchet_tree extension")
+
+-  if (signerNode === undefined) {
+-    throw new ValidationError("Could not find signer leafNode")
+-  }
+-  if (signerNode.nodeType === "parent") throw new ValidationError("Expected non blank leaf node")
++    const signerNode = tree[leafToNodeIndex(toLeafIndex(gi.signer))]
+
+-  const credentialVerified = await clientConfig.authService.validateCredential(
+-    signerNode.leaf.credential,
+-    signerNode.leaf.signaturePublicKey,
+-  )
+-
+-  if (!credentialVerified) throw new ValidationError("Could not validate credential")
++    if (signerNode === undefined) {
++      throw new ValidationError("Could not find signer leafNode")
++    }
++    if (signerNode.nodeType === "parent") throw new ValidationError("Expected non blank leaf node")
+
+-  const groupInfoSignatureVerified = await verifyGroupInfoSignature(
+-    gi,
+-    signerNode.leaf.signaturePublicKey,
+-    cs.signature,
+-  )
++    const credentialVerified = await clientConfig.authService.validateCredential(
++      signerNode.leaf.credential,
++      signerNode.leaf.signaturePublicKey,
++    )
+
+-  if (!groupInfoSignatureVerified) throw new CryptoVerificationError("Could not verify groupInfo signature")
++    if (!credentialVerified) throw new ValidationError("Could not validate credential")
+
+-  if (gi.groupContext.cipherSuite !== keyPackage.cipherSuite)
+-    throw new ValidationError("cipher suite in the GroupInfo does not match the cipher_suite in the KeyPackage")
++    const groupInfoSignatureVerified = await verifyGroupInfoSignature(
++      gi,
++      signerNode.leaf.signaturePublicKey,
++      cs.signature,
++    )
+
+-  throwIfDefined(
+-    await validateRatchetTree(
+-      tree,
+-      gi.groupContext,
+-      clientConfig.lifetimeConfig,
+-      clientConfig.authService,
+-      gi.groupContext.treeHash,
+-      cs,
+-    ),
+-  )
++    if (!groupInfoSignatureVerified) throw new CryptoVerificationError("Could not verify groupInfo signature")
+
+-  const newLeaf = findLeafIndex(tree, keyPackage.leafNode)
++    if (gi.groupContext.cipherSuite !== keyPackage.cipherSuite)
++      throw new ValidationError("cipher suite in the GroupInfo does not match the cipher_suite in the KeyPackage")
+
+-  if (newLeaf === undefined) throw new ValidationError("Could not find own leaf when processing welcome")
++    throwIfDefined(
++      await validateRatchetTree(
++        tree,
++        gi.groupContext,
++        clientConfig.lifetimeConfig,
++        clientConfig.authService,
++        gi.groupContext.treeHash,
++        cs,
++      ),
++    )
+
+-  const privateKeyPath: PrivateKeyPath = {
+-    leafIndex: newLeaf,
+-    privateKeys: { [leafToNodeIndex(newLeaf)]: privateKeys.hpkePrivateKey },
+-  }
++    const newLeaf = findLeafIndex(tree, keyPackage.leafNode)
+
+-  const ancestorNodeIndex = firstCommonAncestor(tree, newLeaf, toLeafIndex(gi.signer))
+-
+-  const updatedPkp =
+-    groupSecrets.pathSecret === undefined
+-      ? privateKeyPath
+-      : mergePrivateKeyPaths(
+-          await toPrivateKeyPath(
+-            await pathToRoot(tree, ancestorNodeIndex, groupSecrets.pathSecret, cs.kdf),
+-            newLeaf,
+-            cs,
+-          ),
+-          privateKeyPath,
+-        )
+-
+-  const [keySchedule, encryptionSecret] = await deriveKeySchedule(
+-    groupSecrets.joinerSecret,
+-    pskSecret,
+-    gi.groupContext,
+-    cs.kdf,
+-  )
++    if (newLeaf === undefined) throw new ValidationError("Could not find own leaf when processing welcome")
+
+-  const confirmationTagVerified = await verifyGroupInfoConfirmationTag(gi, groupSecrets.joinerSecret, pskSecret, cs)
++    const privateKeyPath: PrivateKeyPath = {
++      leafIndex: newLeaf,
++      privateKeys: { [leafToNodeIndex(newLeaf)]: privateKeys.hpkePrivateKey },
++    }
+
+-  if (!confirmationTagVerified) throw new CryptoVerificationError("Could not verify confirmation tag")
++    const ancestorNodeIndex = firstCommonAncestor(tree, newLeaf, toLeafIndex(gi.signer))
+
+-  const secretTree = await createSecretTree(leafWidth(tree.length), encryptionSecret, cs.kdf)
++    if (groupSecrets.pathSecret !== undefined) {
++      const path = await pathToRoot(tree, ancestorNodeIndex, groupSecrets.pathSecret, cs.kdf)
++      try {
++        receivedPath = await toPrivateKeyPath(path, newLeaf, cs, tree)
++      } finally {
++        wipeDerivedPathSecrets(path, groupSecrets.pathSecret)
++      }
++    }
++    const updatedPkp = receivedPath === undefined ? privateKeyPath : mergePrivateKeyPaths(receivedPath, privateKeyPath)
+
+-  zeroOutUint8Array(encryptionSecret)
+-  zeroOutUint8Array(groupSecrets.joinerSecret)
++    pendingSchedule = await deriveKeySchedule(
++      groupSecrets.joinerSecret,
++      pskSecret,
++      gi.groupContext,
++      cs.kdf,
++    )
+
+-  return [
+-    {
+-      groupContext: gi.groupContext,
+-      ratchetTree: tree,
+-      privatePath: updatedPkp,
+-      signaturePrivateKey: privateKeys.signaturePrivateKey,
+-      confirmationTag: gi.confirmationTag,
+-      unappliedProposals: {},
+-      keySchedule,
+-      secretTree,
+-      historicalReceiverData: new Map(),
+-      groupActiveState: { kind: "active" },
+-      clientConfig,
+-    },
+-    gi.extensions,
+-  ]
++    const [keySchedule, encryptionSecret] = pendingSchedule
++    const confirmationTagVerified = await verifyGroupInfoConfirmationTag(gi, groupSecrets.joinerSecret, pskSecret, cs)
++
++    if (!confirmationTagVerified) throw new CryptoVerificationError("Could not verify confirmation tag")
++
++    const secretTree = await createSecretTree(leafWidth(tree.length), encryptionSecret, cs.kdf)
++
++    transferred = true
++    return [
++      {
++        groupContext: gi.groupContext,
++        ratchetTree: tree,
++        privatePath: updatedPkp,
++        signaturePrivateKey: privateKeys.signaturePrivateKey,
++        confirmationTag: gi.confirmationTag,
++        unappliedProposals: {},
++        keySchedule,
++        secretTree,
++        historicalReceiverData: new Map(),
++        groupActiveState: { kind: "active" },
++        clientConfig,
++      },
++      gi.extensions,
++      gi.signer,
++    ]
++  } finally {
++    zeroOutUint8Array(groupSecrets.joinerSecret)
++    if (groupSecrets.pathSecret !== undefined) zeroOutUint8Array(groupSecrets.pathSecret)
++    if (pskSecret !== undefined) zeroOutUint8Array(pskSecret)
++    if (pendingSchedule !== undefined) zeroOutUint8Array(pendingSchedule[1])
++    if (!transferred) {
++      if (receivedPath !== undefined) {
++        for (const key of Object.values(receivedPath.privateKeys)) zeroOutUint8Array(key)
++      }
++      if (pendingSchedule !== undefined) {
++        for (const secret of Object.values(pendingSchedule[0])) zeroOutUint8Array(secret)
++      }
++    }
++  }
+ }
+
+ /** @public */
+@@ -1114,29 +1148,39 @@ export async function createGroup(
+   throwIfDefined(await validateExternalSenders(extensions, clientConfig.authService))
+
+   const epochSecret = cs.rng.randomBytes(cs.kdf.size)
++  let encryptionSecret: Uint8Array | undefined
++  let keySchedule: KeySchedule | undefined
+
+-  const keySchedule = await initializeKeySchedule(epochSecret, cs.kdf)
++  try {
++    keySchedule = await initializeKeySchedule(epochSecret, cs.kdf)
+
+-  const confirmationTag = await createConfirmationTag(keySchedule.confirmationKey, confirmedTranscriptHash, cs.hash)
++    const confirmationTag = await createConfirmationTag(keySchedule.confirmationKey, confirmedTranscriptHash, cs.hash)
+
+-  const encryptionSecret = await deriveSecret(epochSecret, "encryption", cs.kdf)
++    encryptionSecret = await deriveSecret(epochSecret, "encryption", cs.kdf)
+
+-  const secretTree = await createSecretTree(1, encryptionSecret, cs.kdf)
++    const secretTree = await createSecretTree(1, encryptionSecret, cs.kdf)
+
+-  zeroOutUint8Array(epochSecret)
+-
+-  return {
+-    ratchetTree,
+-    keySchedule,
+-    secretTree,
+-    privatePath,
+-    signaturePrivateKey: privateKeyPackage.signaturePrivateKey,
+-    unappliedProposals: {},
+-    historicalReceiverData: new Map(),
+-    groupContext,
+-    confirmationTag,
+-    groupActiveState: { kind: "active" },
+-    clientConfig,
++    return {
++      ratchetTree,
++      keySchedule,
++      secretTree,
++      privatePath,
++      signaturePrivateKey: privateKeyPackage.signaturePrivateKey,
++      unappliedProposals: {},
++      historicalReceiverData: new Map(),
++      groupContext,
++      confirmationTag,
++      groupActiveState: { kind: "active" },
++      clientConfig,
++    }
++  } catch (error) {
++    if (keySchedule !== undefined) {
++      for (const secret of Object.values(keySchedule)) zeroOutUint8Array(secret)
++    }
++    throw error
++  } finally {
++    zeroOutUint8Array(epochSecret)
++    if (encryptionSecret !== undefined) zeroOutUint8Array(encryptionSecret)
+   }
+ }
+
+diff --git a/src/codec/optional.ts b/src/codec/optional.ts
+index 3964bbe..defa9bf 100644
+--- a/src/codec/optional.ts
++++ b/src/codec/optional.ts
+@@ -29,10 +29,10 @@ export function optionalEncoder<T>(encodeT: BufferEncoder<T>): BufferEncoder<T |
+ export function decodeOptional<T>(decodeT: Decoder<T>): Decoder<T | undefined> {
+   return (b, offset) => {
+     const presenceOctet = decodeUint8(b, offset)?.[0]
+-    if (presenceOctet == 1) {
++    if (presenceOctet === 1) {
+       const result = decodeT(b, offset + 1)
+       return result === undefined ? undefined : [result[0], result[1] + 1]
+-    } else {
++    } else if (presenceOctet === 0) {
+       return [undefined, 1]
+     }
+   }
+diff --git a/src/codec/tlsDecoder.ts b/src/codec/tlsDecoder.ts
+index f6afb66..5929867 100644
+--- a/src/codec/tlsDecoder.ts
++++ b/src/codec/tlsDecoder.ts
+@@ -1,6 +1,11 @@
+ /** @public */
+ export type Decoder<T> = (b: Uint8Array, offset: number) => [T, number] | undefined
+
++export function decodeExact<T>(decoder: Decoder<T>, bytes: Uint8Array): T | undefined {
++  const result = decoder(bytes, 0)
++  return result?.[1] === bytes.length ? result[0] : undefined
++}
++
+ export function mapDecoder<T, U>(dec: Decoder<T>, f: (t: T) => U): Decoder<U> {
+   return (b, offset) => {
+     const x = dec(b, offset)
+diff --git a/src/codec/variableLength.ts b/src/codec/variableLength.ts
+index 852638f..20abab5 100644
+--- a/src/codec/variableLength.ts
++++ b/src/codec/variableLength.ts
+@@ -89,6 +89,10 @@ export const decodeVarLenData: Decoder<Uint8Array> = (buf, offset) => {
+
+   const { length, lengthFieldSize } = determineLength(buf, offset)
+
++  if ((lengthFieldSize === 2 && length < 64) || (lengthFieldSize === 4 && length < 16384)) {
++    throw new CodecError("Variable-length vector uses a non-minimal length encoding")
++  }
++
+   const totalBytes = lengthFieldSize + length
+   if (offset + totalBytes > buf.length) {
+     throw new CodecError("Data length exceeds buffer")
+@@ -138,6 +142,7 @@ export function decodeVarLenType<T>(dec: Decoder<T>): Decoder<T[]> {
+       if (item === undefined) return undefined
+
+       const [value, len] = item
++      if (len <= 0 || cursor + len > totalBytes.length) return undefined
+       result.push(value)
+       cursor += len
+     }
+diff --git a/src/createCommit.ts b/src/createCommit.ts
+index cc1fd31..67d29b3 100644
+--- a/src/createCommit.ts
++++ b/src/createCommit.ts
+@@ -43,7 +43,7 @@ import {
+   getSignaturePublicKeyFromLeafIndex,
+   removeLeafNode,
+ } from "./ratchetTree.js"
+-import { createSecretTree, SecretTree } from "./secretTree.js"
++import { createSecretTree } from "./secretTree.js"
+ import { treeHashRoot } from "./treeHash.js"
+ import {
+   LeafIndex,
+@@ -80,6 +80,7 @@ export interface CreateCommitResult {
+
+ /** @public */
+ export interface CreateCommitOptions {
++  forceUpdatePath?: boolean
+   wireAsPublicMessage?: boolean
+   extraProposals?: Proposal[]
+   ratchetTreeExtension?: boolean
+@@ -91,6 +92,7 @@ export interface CreateCommitOptions {
+ export async function createCommit(context: MLSContext, options?: CreateCommitOptions): Promise<CreateCommitResult> {
+   const { state, pskIndex = makePskIndex(state, {}), cipherSuite } = context
+   const {
++    forceUpdatePath = false,
+     wireAsPublicMessage = false,
+     extraProposals = [],
+     ratchetTreeExtension = false,
+@@ -113,143 +115,166 @@ export async function createCommit(context: MLSContext, options?: CreateCommitOp
+     cipherSuite,
+   )
+
+-  if (res.additionalResult.kind === "externalCommit") throw new UsageError("Cannot create externalCommit as a member")
+-
+-  const suspendedPendingReinit = res.additionalResult.kind === "reinit" ? res.additionalResult.reinit : undefined
+-
+-  // New members receive the path secret in the Welcome, rather than through
+-  // the UpdatePath.  Excluding them here keeps the ciphertext ordering aligned
+-  // with recipients processing the Commit.
+-  const excludeNodes =
+-    res.additionalResult.kind === "memberCommit"
+-      ? res.additionalResult.addedLeafNodes.map(([leafIndex]) => leafToNodeIndex(leafIndex))
+-      : []
+-
+-  const [tree, updatePath, pathSecrets, newPrivateKey] = res.needsUpdatePath
+-    ? await createUpdatePath(
+-        res.tree,
+-        toLeafIndex(state.privatePath.leafIndex),
+-        state.groupContext,
+-        state.signaturePrivateKey,
+-        cipherSuite,
+-        excludeNodes,
+-      )
+-    : [res.tree, undefined, [] as PathSecret[], undefined]
++  let pathSecrets: PathSecret[] = []
++  let nextLeafPrivateKey: Uint8Array | undefined
++  let nextParentKeyPath: PrivateKeyPath | undefined
++  let commitSecret: Uint8Array | undefined
++  let epochSecrets: EpochSecrets | undefined
++  let transferred = false
++
++  try {
++    if (res.additionalResult.kind === "externalCommit") throw new UsageError("Cannot create externalCommit as a member")
++
++    const suspendedPendingReinit = res.additionalResult.kind === "reinit" ? res.additionalResult.reinit : undefined
++
++    // New members receive the path secret in the Welcome, rather than through
++    // the UpdatePath.  Excluding them here keeps the ciphertext ordering aligned
++    // with recipients processing the Commit.
++    const excludeNodes =
++      res.additionalResult.kind === "memberCommit"
++        ? res.additionalResult.addedLeafNodes.map(([leafIndex]) => leafToNodeIndex(leafIndex))
++        : []
++
++    const [tree, updatePath, derivedPathSecrets, newPrivateKey] = res.needsUpdatePath || forceUpdatePath
++      ? await createUpdatePath(
++          res.tree,
++          toLeafIndex(state.privatePath.leafIndex),
++          state.groupContext,
++          state.signaturePrivateKey,
++          cipherSuite,
++          excludeNodes,
++        )
++      : [res.tree, undefined, [] as PathSecret[], undefined]
++    pathSecrets = derivedPathSecrets
+
+-  const updatedExtensions =
+-    res.additionalResult.kind === "memberCommit" && res.additionalResult.extensions.length > 0
+-      ? res.additionalResult.extensions
+-      : state.groupContext.extensions
++    const updatedExtensions =
++      res.additionalResult.kind === "memberCommit" && res.additionalResult.extensions.length > 0
++        ? res.additionalResult.extensions
++        : state.groupContext.extensions
+
+-  const groupContextWithExtensions = { ...state.groupContext, extensions: updatedExtensions }
++    const groupContextWithExtensions = { ...state.groupContext, extensions: updatedExtensions }
+
+-  const privateKeys = mergePrivateKeyPaths(
+-    newPrivateKey !== undefined
+-      ? updateLeafKey(state.privatePath, await cipherSuite.hpke.exportPrivateKey(newPrivateKey))
+-      : state.privatePath,
+-    await toPrivateKeyPath(pathToPathSecrets(pathSecrets), state.privatePath.leafIndex, cipherSuite),
+-  )
+-
+-  const lastPathSecret = pathSecrets.at(-1)
++    if (newPrivateKey !== undefined) nextLeafPrivateKey = await cipherSuite.hpke.exportPrivateKey(newPrivateKey)
++    nextParentKeyPath = await toPrivateKeyPath(pathToPathSecrets(pathSecrets), state.privatePath.leafIndex, cipherSuite)
++    const privateKeys = mergePrivateKeyPaths(
++      nextLeafPrivateKey === undefined ? state.privatePath : updateLeafKey(state.privatePath, nextLeafPrivateKey),
++      nextParentKeyPath,
++    )
+
+-  const commitSecret =
+-    lastPathSecret === undefined
+-      ? new Uint8Array(cipherSuite.kdf.size)
+-      : await getCommitSecret(tree, toNodeIndex(lastPathSecret.nodeIndex), lastPathSecret.secret, cipherSuite.kdf)
++    const lastPathSecret = pathSecrets.at(-1)
++    commitSecret =
++      lastPathSecret === undefined
++        ? new Uint8Array(cipherSuite.kdf.size)
++        : await getCommitSecret(tree, toNodeIndex(lastPathSecret.nodeIndex), lastPathSecret.secret, cipherSuite.kdf)
+
+-  const { signature, framedContent } = await createContentCommitSignature(
+-    state.groupContext,
+-    wireformat,
+-    { proposals: allProposals, path: updatePath },
+-    { senderType: "member", leafIndex: state.privatePath.leafIndex },
+-    authenticatedData,
+-    state.signaturePrivateKey,
+-    cipherSuite.signature,
+-  )
+-
+-  const treeHash = await treeHashRoot(tree, cipherSuite.hash)
++    const { signature, framedContent } = await createContentCommitSignature(
++      state.groupContext,
++      wireformat,
++      { proposals: allProposals, path: updatePath },
++      { senderType: "member", leafIndex: state.privatePath.leafIndex },
++      authenticatedData,
++      state.signaturePrivateKey,
++      cipherSuite.signature,
++    )
+
+-  const updatedGroupContext = await nextEpochContext(
+-    groupContextWithExtensions,
+-    wireformat,
+-    framedContent,
+-    signature,
+-    treeHash,
+-    state.confirmationTag,
+-    cipherSuite.hash,
+-  )
++    const treeHash = await treeHashRoot(tree, cipherSuite.hash)
+
+-  const epochSecrets = await initializeEpoch(
+-    state.keySchedule.initSecret,
+-    commitSecret,
+-    updatedGroupContext,
+-    res.pskSecret,
+-    cipherSuite.kdf,
+-  )
++    const updatedGroupContext = await nextEpochContext(
++      groupContextWithExtensions,
++      wireformat,
++      framedContent,
++      signature,
++      treeHash,
++      state.confirmationTag,
++      cipherSuite.hash,
++    )
+
+-  const confirmationTag = await createConfirmationTag(
+-    epochSecrets.keySchedule.confirmationKey,
+-    updatedGroupContext.confirmedTranscriptHash,
+-    cipherSuite.hash,
+-  )
++    epochSecrets = await initializeEpoch(
++      state.keySchedule.initSecret,
++      commitSecret,
++      updatedGroupContext,
++      res.pskSecret,
++      cipherSuite.kdf,
++    )
+
+-  const authData: FramedContentAuthDataCommit = {
+-    contentType: framedContent.contentType,
+-    signature,
+-    confirmationTag,
+-  }
++    const confirmationTag = await createConfirmationTag(
++      epochSecrets.keySchedule.confirmationKey,
++      updatedGroupContext.confirmedTranscriptHash,
++      cipherSuite.hash,
++    )
+
+-  const [commit, _newTree, consumedSecrets] = await protectCommit(
+-    wireAsPublicMessage,
+-    state,
+-    authenticatedData,
+-    framedContent,
+-    authData,
+-    cipherSuite,
+-  )
++    const authData: FramedContentAuthDataCommit = {
++      contentType: framedContent.contentType,
++      signature,
++      confirmationTag,
++    }
+
+-  const welcome: Welcome | undefined = await createWelcome(
+-    ratchetTreeExtension,
+-    updatedGroupContext,
+-    confirmationTag,
+-    state,
+-    tree,
+-    cipherSuite,
+-    epochSecrets,
+-    res,
+-    pathSecrets,
+-    groupInfoExtensions,
+-  )
++    const [commit, consumedSecrets] = await protectCommit(
++      wireAsPublicMessage,
++      state,
++      authenticatedData,
++      framedContent,
++      authData,
++      cipherSuite,
++    )
+
+-  const groupActiveState: GroupActiveState = res.selfRemoved
+-    ? { kind: "removedFromGroup" }
+-    : suspendedPendingReinit !== undefined
+-      ? { kind: "suspendedPendingReinit", reinit: suspendedPendingReinit }
+-      : { kind: "active" }
++    const welcome: Welcome | undefined = await createWelcome(
++      ratchetTreeExtension,
++      updatedGroupContext,
++      confirmationTag,
++      state,
++      tree,
++      cipherSuite,
++      epochSecrets,
++      res,
++      pathSecrets,
++      groupInfoExtensions,
++    )
+
+-  const [historicalReceiverData, consumedEpochData] = addHistoricalReceiverData(state)
++    const groupActiveState: GroupActiveState = res.selfRemoved
++      ? { kind: "removedFromGroup" }
++      : suspendedPendingReinit !== undefined
++        ? { kind: "suspendedPendingReinit", reinit: suspendedPendingReinit }
++        : { kind: "active" }
++
++    const [historicalReceiverData, consumedEpochData] = addHistoricalReceiverData(state)
++
++    const newState: ClientState = {
++      groupContext: updatedGroupContext,
++      ratchetTree: tree,
++      secretTree: await createSecretTree(leafWidth(tree.length), epochSecrets.encryptionSecret, cipherSuite.kdf),
++      keySchedule: epochSecrets.keySchedule,
++      privatePath: privateKeys,
++      unappliedProposals: {},
++      historicalReceiverData,
++      confirmationTag,
++      signaturePrivateKey: state.signaturePrivateKey,
++      groupActiveState,
++      clientConfig: state.clientConfig,
++    }
+
+-  const newState: ClientState = {
+-    groupContext: updatedGroupContext,
+-    ratchetTree: tree,
+-    secretTree: await createSecretTree(leafWidth(tree.length), epochSecrets.encryptionSecret, cipherSuite.kdf),
+-    keySchedule: epochSecrets.keySchedule,
+-    privatePath: privateKeys,
+-    unappliedProposals: {},
+-    historicalReceiverData,
+-    confirmationTag,
+-    signaturePrivateKey: state.signaturePrivateKey,
+-    groupActiveState,
+-    clientConfig: state.clientConfig,
++    const consumed = [...consumedSecrets, ...consumedEpochData, state.keySchedule.initSecret]
++    transferred = true
++    return { newState, welcome, commit, consumed }
++  } finally {
++    for (const { secret } of pathSecrets) zeroOutUint8Array(secret)
++    zeroOutUint8Array(res.pskSecret)
++    if (commitSecret !== undefined) zeroOutUint8Array(commitSecret)
++    if (epochSecrets !== undefined) {
++      zeroOutUint8Array(epochSecrets.welcomeSecret)
++      zeroOutUint8Array(epochSecrets.joinerSecret)
++      zeroOutUint8Array(epochSecrets.encryptionSecret)
++    }
++    if (!transferred) {
++      if (nextLeafPrivateKey !== undefined) zeroOutUint8Array(nextLeafPrivateKey)
++      if (nextParentKeyPath !== undefined) {
++        for (const key of Object.values(nextParentKeyPath.privateKeys)) zeroOutUint8Array(key)
++      }
++      if (epochSecrets !== undefined) {
++        for (const secret of Object.values(epochSecrets.keySchedule)) zeroOutUint8Array(secret)
++      }
++    }
+   }
+-
+-  zeroOutUint8Array(commitSecret)
+-  zeroOutUint8Array(epochSecrets.encryptionSecret)
+-  zeroOutUint8Array(epochSecrets.joinerSecret)
+-
+-  const consumed = [...consumedSecrets, ...consumedEpochData, state.keySchedule.initSecret]
+-
+-  return { newState, welcome, commit, consumed }
+ }
+
+ function bundleAllProposals(state: ClientState, extraProposals: Proposal[]): ProposalOrRef[] {
+@@ -275,38 +300,20 @@ async function createWelcome(
+   pathSecrets: PathSecret[],
+   extensions: Extension[],
+ ): Promise<Welcome | undefined> {
++  if (res.additionalResult.kind !== "memberCommit" || res.additionalResult.addedLeafNodes.length === 0) return
+   const groupInfo = ratchetTreeExtension
+     ? await createGroupInfoWithRatchetTree(groupContext, confirmationTag, state, tree, extensions, cs)
+     : await createGroupInfo(groupContext, confirmationTag, state, extensions, cs)
+-
+   const encryptedGroupInfo = await encryptGroupInfo(groupInfo, epochSecrets.welcomeSecret, cs)
+
+-  const encryptedGroupSecrets: EncryptedGroupSecrets[] =
+-    res.additionalResult.kind === "memberCommit"
+-      ? await Promise.all(
+-          res.additionalResult.addedLeafNodes.map(([leafNodeIndex, keyPackage]) => {
+-            return createEncryptedGroupSecrets(
+-              tree,
+-              leafNodeIndex,
+-              state,
+-              pathSecrets,
+-              cs,
+-              keyPackage,
+-              encryptedGroupInfo,
+-              epochSecrets,
+-              res,
+-            )
+-          }),
+-        )
+-      : []
+-
+-  return encryptedGroupSecrets.length > 0
+-    ? {
+-        cipherSuite: groupContext.cipherSuite,
+-        secrets: encryptedGroupSecrets,
+-        encryptedGroupInfo,
+-      }
+-    : undefined
++  const secrets: EncryptedGroupSecrets[] = []
++  // Each encryption borrows the path and joiner inputs until its promise finishes.
++  for (const [leafNodeIndex, keyPackage] of res.additionalResult.addedLeafNodes) {
++    secrets.push(
++      await createEncryptedGroupSecrets(tree, leafNodeIndex, state, pathSecrets, cs, keyPackage, encryptedGroupInfo, epochSecrets, res),
++    )
++  }
++  return { cipherSuite: groupContext.cipherSuite, secrets, encryptedGroupInfo }
+ }
+
+ async function createEncryptedGroupSecrets(
+@@ -426,7 +433,7 @@ async function protectCommit(
+   content: FramedContentCommit,
+   authData: FramedContentAuthDataCommit,
+   cs: CiphersuiteImpl,
+-): Promise<[MLSMessage, SecretTree, Uint8Array[]]> {
++): Promise<[MLSMessage, Uint8Array[]]> {
+   const wireformat = publicMessage ? "mls_public_message" : "mls_private_message"
+
+   const authenticatedContent: AuthenticatedContentCommit = {
+@@ -443,7 +450,7 @@ async function protectCommit(
+       cs,
+     )
+
+-    return [{ version: "mls10", wireformat: "mls_public_message", publicMessage: msg }, state.secretTree, []]
++    return [{ version: "mls10", wireformat: "mls_public_message", publicMessage: msg }, []]
+   } else {
+     const res = await protect(
+       state.keySchedule.senderDataSecret,
+@@ -456,11 +463,9 @@ async function protectCommit(
+       cs,
+     )
+
+-    return [
+-      { version: "mls10", wireformat: "mls_private_message", privateMessage: res.privateMessage },
+-      res.tree,
+-      res.consumed,
+-    ]
++    // A Commit switches epochs. Its temporary send transition is never installed.
++    res.discard()
++    return [{ version: "mls10", wireformat: "mls_private_message", privateMessage: res.privateMessage }, res.consumed]
+   }
+ }
+
+diff --git a/src/groupContext.ts b/src/groupContext.ts
+index e228872..e32292f 100644
+--- a/src/groupContext.ts
++++ b/src/groupContext.ts
+@@ -8,6 +8,7 @@ import { expandWithLabel, Kdf } from "./crypto/kdf.js"
+ import { decodeExtension, extensionEncoder, Extension } from "./extension.js"
+
+ import { decodeProtocolVersion, protocolVersionEncoder, ProtocolVersionName } from "./protocolVersion.js"
++import { zeroOutUint8Array } from "./util/byteArray.js"
+
+ /** @public */
+ export interface GroupContext {
+@@ -66,7 +67,11 @@ export async function extractEpochSecret(
+   const psk = pskSecret === undefined ? new Uint8Array(kdf.size) : pskSecret
+   const extracted = await kdf.extract(joinerSecret, psk)
+
+-  return expandWithLabel(extracted, "epoch", encode(groupContextEncoder)(context), kdf.size, kdf)
++  try {
++    return await expandWithLabel(extracted, "epoch", encode(groupContextEncoder)(context), kdf.size, kdf)
++  } finally {
++    zeroOutUint8Array(extracted)
++  }
+ }
+
+ export async function extractJoinerSecret(
+@@ -77,5 +82,9 @@ export async function extractJoinerSecret(
+ ) {
+   const extracted = await kdf.extract(previousInitSecret, commitSecret)
+
+-  return expandWithLabel(extracted, "joiner", encode(groupContextEncoder)(context), kdf.size, kdf)
++  try {
++    return await expandWithLabel(extracted, "joiner", encode(groupContextEncoder)(context), kdf.size, kdf)
++  } finally {
++    zeroOutUint8Array(extracted)
++  }
+ }
+diff --git a/src/groupInfo.ts b/src/groupInfo.ts
+index 0bea409..53f9b05 100644
+--- a/src/groupInfo.ts
++++ b/src/groupInfo.ts
+@@ -1,5 +1,5 @@
+ import { decodeUint32, uint32Encoder } from "./codec/number.js"
+-import { Decoder, mapDecoders } from "./codec/tlsDecoder.js"
++import { decodeExact, Decoder, mapDecoders } from "./codec/tlsDecoder.js"
+ import { contramapBufferEncoders, BufferEncoder, encode, Encoder } from "./codec/tlsEncoder.js"
+ import { decodeVarLenData, decodeVarLenType, varLenDataEncoder, varLenTypeEncoder } from "./codec/variableLength.js"
+ import { CiphersuiteImpl } from "./crypto/ciphersuite.js"
+@@ -9,6 +9,7 @@ import { decodeExtension, extensionEncoder, Extension } from "./extension.js"
+ import { decodeGroupContext, groupContextEncoder, extractEpochSecret, GroupContext } from "./groupContext.js"
+ import { CodecError } from "./mlsError.js"
+ import { decodeRatchetTree, RatchetTree } from "./ratchetTree.js"
++import { zeroOutUint8Array } from "./util/byteArray.js"
+
+ /** @public */
+ export interface GroupInfoTBS {
+@@ -59,9 +60,9 @@ export function ratchetTreeFromExtension(info: GroupInfo): RatchetTree | undefin
+   const treeExtension = info.extensions.find((ex) => ex.extensionType === "ratchet_tree")
+
+   if (treeExtension !== undefined) {
+-    const tree = decodeRatchetTree(treeExtension.extensionData, 0)
++    const tree = decodeExact(decodeRatchetTree, treeExtension.extensionData)
+     if (tree === undefined) throw new CodecError("Could not decode RatchetTree")
+-    return tree[0]
++    return tree
+   }
+ }
+
+@@ -81,10 +82,21 @@ export async function verifyGroupInfoConfirmationTag(
+   cs: CiphersuiteImpl,
+ ): Promise<boolean> {
+   const epochSecret = await extractEpochSecret(gi.groupContext, joinerSecret, cs.kdf, pskSecret)
+-  const key = await deriveSecret(epochSecret, "confirm", cs.kdf)
+-  return cs.hash.verifyMac(key, gi.confirmationTag, gi.groupContext.confirmedTranscriptHash)
++  let key: Uint8Array | undefined
++  try {
++    key = await deriveSecret(epochSecret, "confirm", cs.kdf)
++    return await cs.hash.verifyMac(key, gi.confirmationTag, gi.groupContext.confirmedTranscriptHash)
++  } finally {
++    zeroOutUint8Array(epochSecret)
++    if (key !== undefined) zeroOutUint8Array(key)
++  }
+ }
+
+ export async function extractWelcomeSecret(joinerSecret: Uint8Array, pskSecret: Uint8Array, kdf: Kdf) {
+-  return deriveSecret(await kdf.extract(joinerSecret, pskSecret), "welcome", kdf)
++  const extracted = await kdf.extract(joinerSecret, pskSecret)
++  try {
++    return await deriveSecret(extracted, "welcome", kdf)
++  } finally {
++    zeroOutUint8Array(extracted)
++  }
+ }
+diff --git a/src/keySchedule.ts b/src/keySchedule.ts
+index e878aa5..f3e984d 100644
+--- a/src/keySchedule.ts
++++ b/src/keySchedule.ts
+@@ -5,6 +5,7 @@ import { CiphersuiteImpl } from "./crypto/ciphersuite.js"
+ import { deriveSecret, expandWithLabel, Kdf } from "./crypto/kdf.js"
+ import { extractEpochSecret, extractJoinerSecret, GroupContext } from "./groupContext.js"
+ import { extractWelcomeSecret } from "./groupInfo.js"
++import { zeroOutUint8Array } from "./util/byteArray.js"
+
+ /** @public */
+ export interface KeySchedule {
+@@ -116,35 +117,42 @@ export async function deriveKeySchedule(
+ ): Promise<[KeySchedule, Uint8Array]> {
+   const epochSecret = await extractEpochSecret(groupContext, joinerSecret, kdf, pskSecret)
+
+-  const encryptionSecret = await deriveSecret(epochSecret, "encryption", kdf)
+-
+-  const keySchedule = await initializeKeySchedule(epochSecret, kdf)
+-
+-  return [keySchedule, encryptionSecret] as const
++  let encryptionSecret: Uint8Array | undefined
++  try {
++    encryptionSecret = await deriveSecret(epochSecret, "encryption", kdf)
++    const keySchedule = await initializeKeySchedule(epochSecret, kdf)
++    return [keySchedule, encryptionSecret] as const
++  } catch (error) {
++    if (encryptionSecret !== undefined) zeroOutUint8Array(encryptionSecret)
++    throw error
++  } finally {
++    zeroOutUint8Array(epochSecret)
++  }
+ }
+
+ export async function initializeKeySchedule(epochSecret: Uint8Array, kdf: Kdf): Promise<KeySchedule> {
+-  const newInitSecret = await deriveSecret(epochSecret, "init", kdf)
+-  const senderDataSecret = await deriveSecret(epochSecret, "sender data", kdf)
+-  const exporterSecret = await deriveSecret(epochSecret, "exporter", kdf)
+-  const externalSecret = await deriveSecret(epochSecret, "external", kdf)
+-  const confirmationKey = await deriveSecret(epochSecret, "confirm", kdf)
+-  const membershipKey = await deriveSecret(epochSecret, "membership", kdf)
+-  const resumptionPsk = await deriveSecret(epochSecret, "resumption", kdf)
+-  const epochAuthenticator = await deriveSecret(epochSecret, "authentication", kdf)
+-
+-  const newKeySchedule: KeySchedule = {
+-    initSecret: newInitSecret,
+-    senderDataSecret,
+-    exporterSecret,
+-    externalSecret,
+-    confirmationKey,
+-    membershipKey,
+-    resumptionPsk,
+-    epochAuthenticator,
++  const derived: Uint8Array[] = []
++  async function derive(label: string) {
++    const secret = await deriveSecret(epochSecret, label, kdf)
++    derived.push(secret)
++    return secret
+   }
+
+-  return newKeySchedule
++  try {
++    return {
++      initSecret: await derive("init"),
++      senderDataSecret: await derive("sender data"),
++      exporterSecret: await derive("exporter"),
++      externalSecret: await derive("external"),
++      confirmationKey: await derive("confirm"),
++      membershipKey: await derive("membership"),
++      resumptionPsk: await derive("resumption"),
++      epochAuthenticator: await derive("authentication"),
++    }
++  } catch (error) {
++    for (const secret of derived) zeroOutUint8Array(secret)
++    throw error
++  }
+ }
+
+ export async function initializeEpoch(
+@@ -155,10 +163,14 @@ export async function initializeEpoch(
+   kdf: Kdf,
+ ): Promise<EpochSecrets> {
+   const joinerSecret = await extractJoinerSecret(groupContext, initSecret, commitSecret, kdf)
+-
+-  const welcomeSecret = await extractWelcomeSecret(joinerSecret, pskSecret, kdf)
+-
+-  const [newKeySchedule, encryptionSecret] = await deriveKeySchedule(joinerSecret, pskSecret, groupContext, kdf)
+-
+-  return { welcomeSecret, joinerSecret, encryptionSecret, keySchedule: newKeySchedule }
++  let welcomeSecret: Uint8Array | undefined
++  try {
++    welcomeSecret = await extractWelcomeSecret(joinerSecret, pskSecret, kdf)
++    const [keySchedule, encryptionSecret] = await deriveKeySchedule(joinerSecret, pskSecret, groupContext, kdf)
++    return { welcomeSecret, joinerSecret, encryptionSecret, keySchedule }
++  } catch (error) {
++    zeroOutUint8Array(joinerSecret)
++    if (welcomeSecret !== undefined) zeroOutUint8Array(welcomeSecret)
++    throw error
++  }
+ }
+diff --git a/src/lifetimeConfig.ts b/src/lifetimeConfig.ts
+index dc86a9a..f751dcb 100644
+--- a/src/lifetimeConfig.ts
++++ b/src/lifetimeConfig.ts
+@@ -2,6 +2,8 @@
+ export interface LifetimeConfig {
+   maximumTotalLifetime: bigint
+   validateLifetimeOnReceive: boolean
++  /** The current Unix time in milliseconds. Defaults to Date.now(). */
++  now?: () => number
+ }
+
+ /** @public */
+diff --git a/src/messageProtection.ts b/src/messageProtection.ts
+index bc8d345..5b7f7f1 100644
+--- a/src/messageProtection.ts
++++ b/src/messageProtection.ts
+@@ -23,9 +23,10 @@ import { getSignaturePublicKeyFromLeafIndex, RatchetTree } from "./ratchetTree.j
+ import { SenderData, SenderDataAAD } from "./sender.js"
+ import { leafToNodeIndex, toLeafIndex } from "./treemath.js"
+ import { KeyRetentionConfig } from "./keyRetentionConfig.js"
+-import { CryptoVerificationError, CodecError, ValidationError, MlsError, InternalError } from "./mlsError.js"
++import { CryptoVerificationError, CodecError, ValidationError, InternalError } from "./mlsError.js"
+ import { PaddingConfig } from "./paddingConfig.js"
+ import { encode } from "./codec/tlsEncoder.js"
++import { zeroOutUint8Array } from "./util/byteArray.js"
+
+ export interface ProtectApplicationDataResult {
+   privateMessage: PrivateMessage
+@@ -149,6 +150,7 @@ export interface ProtectResult {
+   privateMessage: PrivateMessage
+   tree: SecretTree
+   consumed: Uint8Array[]
++  discard: () => void
+ }
+
+ export async function protect(
+@@ -164,7 +166,7 @@ export async function protect(
+   const node = secretTree[leafToNodeIndex(toLeafIndex(leafIndex))]
+   if (node === undefined) throw new InternalError("Bad node index for secret tree")
+
+-  const { newTree, generation, reuseGuard, nonce, key, consumed } = await consumeRatchet(
++  const { newTree, generation, reuseGuard, nonce, key, consumed, discard } = await consumeRatchet(
+     secretTree,
+     leafToNodeIndex(toLeafIndex(leafIndex)),
+     content.contentType,
+@@ -178,38 +180,41 @@ export async function protect(
+     authenticatedData: authenticatedData,
+   }
+
+-  const ciphertext = await cs.hpke.encryptAead(
+-    key,
+-    nonce,
+-    encode(privateContentAADEncoder)(aad),
+-    encodePrivateMessageContent(config)(content),
+-  )
+-
+-  const senderData: SenderData = {
+-    leafIndex,
+-    generation,
+-    reuseGuard,
+-  }
+-
+-  const senderAad: SenderDataAAD = {
+-    groupId: groupContext.groupId,
+-    epoch: groupContext.epoch,
+-    contentType: content.contentType,
+-  }
+-
+-  const encryptedSenderData = await encryptSenderData(senderDataSecret, senderData, senderAad, ciphertext, cs)
+-
+-  return {
+-    privateMessage: {
++  let encodedContent: Uint8Array | undefined
++  try {
++    encodedContent = encodePrivateMessageContent(config)(content)
++    const ciphertext = await cs.hpke.encryptAead(
++      key,
++      nonce,
++      encode(privateContentAADEncoder)(aad),
++      encodedContent,
++    )
++    const senderData: SenderData = { leafIndex, generation, reuseGuard }
++    const senderAad: SenderDataAAD = {
+       groupId: groupContext.groupId,
+       epoch: groupContext.epoch,
+-      encryptedSenderData,
+       contentType: content.contentType,
+-      authenticatedData,
+-      ciphertext,
+-    },
+-    tree: newTree,
+-    consumed,
++    }
++    const encryptedSenderData = await encryptSenderData(senderDataSecret, senderData, senderAad, ciphertext, cs)
++    return {
++      privateMessage: {
++        groupId: groupContext.groupId,
++        epoch: groupContext.epoch,
++        encryptedSenderData,
++        contentType: content.contentType,
++        authenticatedData,
++        ciphertext,
++      },
++      tree: newTree,
++      consumed,
++      discard,
++    }
++  } catch (error) {
++    discard()
++    throw error
++  } finally {
++    if (encodedContent !== undefined) zeroOutUint8Array(encodedContent)
++    zeroOutUint8Array(reuseGuard)
+   }
+ }
+
+@@ -217,6 +222,7 @@ export interface UnprotectResult {
+   content: AuthenticatedContent
+   tree: SecretTree
+   consumed: Uint8Array[]
++  discard: () => void
+ }
+
+ export async function unprotectPrivateMessage(
+@@ -233,51 +239,52 @@ export async function unprotectPrivateMessage(
+
+   if (senderData === undefined) throw new CodecError("Could not decode senderdata")
+
+-  validateSenderData(senderData, ratchetTree)
+-
+-  const { key, nonce, newTree, consumed } = await ratchetToGeneration(
+-    secretTree,
+-    senderData,
+-    msg.contentType,
+-    config,
+-    cs,
+-  )
+-
+-  const aad: PrivateContentAAD = {
+-    groupId: msg.groupId,
+-    epoch: msg.epoch,
+-    contentType: msg.contentType,
+-    authenticatedData: msg.authenticatedData,
++  let pending: Awaited<ReturnType<typeof ratchetToGeneration>> | undefined
++  let decrypted: Uint8Array | undefined
++  const discard = () => {
++    pending?.discard()
++    if (decrypted !== undefined) zeroOutUint8Array(decrypted)
++  }
++  try {
++    validateSenderData(senderData, ratchetTree)
++    pending = await ratchetToGeneration(secretTree, senderData, msg.contentType, config, cs)
++    const { key, nonce, newTree, consumed } = pending
++    const aad: PrivateContentAAD = {
++      groupId: msg.groupId,
++      epoch: msg.epoch,
++      contentType: msg.contentType,
++      authenticatedData: msg.authenticatedData,
++    }
++
++    decrypted = await cs.hpke.decryptAead(key, nonce, encode(privateContentAADEncoder)(aad), msg.ciphertext)
++    const pmc = decodePrivateMessageContent(msg.contentType)(decrypted, 0)?.[0]
++    if (pmc === undefined) throw new CodecError("Could not decode PrivateMessageContent")
++
++    const content = toAuthenticatedContent(pmc, msg, senderData.leafIndex)
++    const signaturePublicKey =
++      overrideSignatureKey !== undefined
++        ? overrideSignatureKey
++        : getSignaturePublicKeyFromLeafIndex(ratchetTree, toLeafIndex(senderData.leafIndex))
++    const signatureValid = await verifyFramedContentSignature(
++      signaturePublicKey,
++      "mls_private_message",
++      content.content,
++      content.auth,
++      groupContext,
++      cs.signature,
++    )
++
++    if (!signatureValid) throw new CryptoVerificationError("Signature invalid")
++    return { tree: newTree, content, consumed, discard }
++  } catch (error) {
++    discard()
++    throw error
++  } finally {
++    zeroOutUint8Array(senderData.reuseGuard)
+   }
+-
+-  const decrypted = await cs.hpke.decryptAead(key, nonce, encode(privateContentAADEncoder)(aad), msg.ciphertext)
+-
+-  const pmc = decodePrivateMessageContent(msg.contentType)(decrypted, 0)?.[0]
+-
+-  if (pmc === undefined) throw new CodecError("Could not decode PrivateMessageContent")
+-
+-  const content = toAuthenticatedContent(pmc, msg, senderData.leafIndex)
+-
+-  const signaturePublicKey =
+-    overrideSignatureKey !== undefined
+-      ? overrideSignatureKey
+-      : getSignaturePublicKeyFromLeafIndex(ratchetTree, toLeafIndex(senderData.leafIndex))
+-
+-  const signatureValid = await verifyFramedContentSignature(
+-    signaturePublicKey,
+-    "mls_private_message",
+-    content.content,
+-    content.auth,
+-    groupContext,
+-    cs.signature,
+-  )
+-
+-  if (!signatureValid) throw new CryptoVerificationError("Signature invalid")
+-
+-  return { tree: newTree, content, consumed }
+ }
+
+-export function validateSenderData(senderData: SenderData, tree: RatchetTree): MlsError | undefined {
++export function validateSenderData(senderData: SenderData, tree: RatchetTree): void {
+   if (tree[leafToNodeIndex(toLeafIndex(senderData.leafIndex))]?.nodeType !== "leaf")
+-    return new ValidationError("SenderData did not point to a non-blank leaf node")
++    throw new ValidationError("SenderData did not point to a non-blank leaf node")
+ }
+diff --git a/src/mlsError.ts b/src/mlsError.ts
+index a71ca59..91c6130 100644
+--- a/src/mlsError.ts
++++ b/src/mlsError.ts
+@@ -12,6 +12,13 @@ export class ValidationError extends MlsError {
+   }
+ }
+
++export class UnavailableGenerationError extends ValidationError {
++  constructor(readonly leafIndex: number) {
++    super("Desired gen in the past")
++    this.name = "UnavailableGenerationError"
++  }
++}
++
+ export class CodecError extends MlsError {
+   constructor(message: string) {
+     super(message)
+diff --git a/src/parentHash.ts b/src/parentHash.ts
+index 3efbb1b..fc50cf4 100644
+--- a/src/parentHash.ts
++++ b/src/parentHash.ts
+@@ -3,9 +3,21 @@ import { contramapBufferEncoders, BufferEncoder, encode, Encoder } from "./codec
+ import { decodeVarLenData, varLenDataEncoder } from "./codec/variableLength.js"
+ import { Hash } from "./crypto/hash.js"
+ import { InternalError } from "./mlsError.js"
+-import { findFirstNonBlankAncestor, Node, RatchetTree, removeLeaves } from "./ratchetTree.js"
++import { findFirstNonBlankAncestor, Node, RatchetTree, removeLeaves, resolution } from "./ratchetTree.js"
+ import { treeHash } from "./treeHash.js"
+-import { isLeaf, LeafIndex, leafWidth, left, NodeIndex, right, root, toNodeIndex } from "./treemath.js"
++import {
++  isAncestor,
++  isLeaf,
++  LeafIndex,
++  leafToNodeIndex,
++  leafWidth,
++  left,
++  NodeIndex,
++  right,
++  root,
++  toLeafIndex,
++  toNodeIndex,
++} from "./treemath.js"
+
+ import { constantTimeEqual } from "./util/constantTimeCompare.js"
+
+@@ -41,6 +53,9 @@ function validateParentHashCoverage(parentIndices: number[], coverage: Record<nu
+ }
+
+ export async function verifyParentHashes(tree: RatchetTree, h: Hash): Promise<boolean> {
++  const rootNode = tree[root(leafWidth(tree.length))]
++  if (rootNode?.nodeType === "parent" && rootNode.parent.parentHash.length !== 0) return false
++
+   const parentNodes = tree.reduce((acc, cur, index) => {
+     if (cur !== undefined && cur.nodeType === "parent") {
+       return [...acc, index]
+@@ -70,21 +85,22 @@ function parentHashCoverage(tree: RatchetTree, h: Hash): Promise<Record<number,
+       while (currentIndex !== rootIndex) {
+         const currentNode = tree[currentIndex]
+
+-        // skip blank nodes
+-        if (currentNode === undefined) {
+-          continue
+-        }
++        if (currentNode === undefined) break
+
+         // parentHashNodeIndex is the node index where the nearest non blank ancestor was
+         const [parentHash, parentHashNodeIndex] = await calculateParentHash(tree, currentIndex, h)
+
+         if (parentHashNodeIndex === undefined) {
+-          throw new InternalError("Reached root before completing parent hash coeverage")
++          throw new InternalError("Reached root before completing parent hash coverage")
+         }
+
+         const expectedParentHash = getParentHash(currentNode)
+
+-        if (expectedParentHash !== undefined && constantTimeEqual(parentHash, expectedParentHash)) {
++        if (
++          expectedParentHash !== undefined &&
++          constantTimeEqual(parentHash, expectedParentHash) &&
++          parentHashResolutionMatches(tree, currentIndex, parentHashNodeIndex)
++        ) {
+           const newCount = (updated[parentHashNodeIndex] ?? 0) + 1
+           updated = { ...updated, [parentHashNodeIndex]: newCount }
+         } else {
+@@ -101,6 +117,27 @@ function parentHashCoverage(tree: RatchetTree, h: Hash): Promise<Record<number,
+   )
+ }
+
++function parentHashResolutionMatches(tree: RatchetTree, nodeIndex: NodeIndex, parentIndex: NodeIndex): boolean {
++  const parent = tree[parentIndex]
++  if (parent?.nodeType !== "parent") return false
++
++  const childIndex = nodeIndex < parentIndex ? left(parentIndex) : right(parentIndex)
++  const childResolution = new Set(resolution(tree, childIndex))
++  if (!childResolution.delete(nodeIndex)) return false
++
++  // RFC 9420 §7.9.2 requires the rest of the child's resolution to be exactly
++  // the parent's unmerged leaves in this child's subtree.
++  const unmergedUnderChild = new Set(
++    parent.parent.unmergedLeaves
++      .map((index) => leafToNodeIndex(toLeafIndex(index)))
++      .filter((index) => index === childIndex || isAncestor(index, childIndex, tree.length)),
++  )
++  return (
++    childResolution.size === unmergedUnderChild.size &&
++    [...childResolution].every((index) => unmergedUnderChild.has(index))
++  )
++}
++
+ function getParentHash(node: Node): Uint8Array | undefined {
+   if (node.nodeType === "parent") return node.parent.parentHash
+   else if (node.leaf.leafNodeSource === "commit") return node.leaf.parentHash
+diff --git a/src/pathSecrets.ts b/src/pathSecrets.ts
+index bdb72f1..f059a75 100644
+--- a/src/pathSecrets.ts
++++ b/src/pathSecrets.ts
+@@ -1,8 +1,10 @@
+ import { Kdf, deriveSecret } from "./crypto/kdf.js"
++import { CiphersuiteImpl } from "./crypto/ciphersuite.js"
+ import { InternalError } from "./mlsError.js"
+ import { RatchetTree, findFirstNonBlankAncestor } from "./ratchetTree.js"
+ import { root, leafWidth, NodeIndex } from "./treemath.js"
+ import { PathSecret } from "./updatePath.js"
++import { zeroOutUint8Array } from "./util/byteArray.js"
+
+ /**
+  * PathSecrets is a record with nodeIndex as keys and the path secret as values
+@@ -10,6 +12,15 @@ import { PathSecret } from "./updatePath.js"
+
+ export type PathSecrets = Record<number, Uint8Array>
+
++export async function deriveNodeKeyPair(pathSecret: Uint8Array, cs: CiphersuiteImpl) {
++  const nodeSecret = await deriveSecret(pathSecret, "node", cs.kdf)
++  try {
++    return await cs.hpke.deriveKeyPair(nodeSecret)
++  } finally {
++    zeroOutUint8Array(nodeSecret)
++  }
++}
++
+ export function pathToPathSecrets(pathSecrets: PathSecret[]): PathSecrets {
+   return pathSecrets.reduce(
+     (acc, cur) => ({
+@@ -27,10 +38,13 @@ export async function getCommitSecret(
+ ): Promise<Uint8Array> {
+   const rootIndex = root(leafWidth(tree.length))
+   const path = await pathToRoot(tree, nodeIndex, pathSecret, kdf)
+-  const rootSecret = path[rootIndex]
+-
+-  if (rootSecret === undefined) throw new InternalError("Could not find secret for root")
+-  return deriveSecret(rootSecret, "path", kdf)
++  try {
++    const rootSecret = path[rootIndex]
++    if (rootSecret === undefined) throw new InternalError("Could not find secret for root")
++    return await deriveSecret(rootSecret, "path", kdf)
++  } finally {
++    wipeDerivedPathSecrets(path, pathSecret)
++  }
+ }
+
+ export async function pathToRoot(
+@@ -42,13 +56,23 @@ export async function pathToRoot(
+   const rootIndex = root(leafWidth(tree.length))
+   let currentIndex = nodeIndex
+   const pathSecrets = { [nodeIndex]: pathSecret }
+-  while (currentIndex != rootIndex) {
+-    const nextIndex = findFirstNonBlankAncestor(tree, currentIndex)
+-    const nextSecret = await deriveSecret(pathSecrets[currentIndex]!, "path", kdf)
++  try {
++    while (currentIndex !== rootIndex) {
++      const nextIndex = findFirstNonBlankAncestor(tree, currentIndex)
++      const nextSecret = await deriveSecret(pathSecrets[currentIndex]!, "path", kdf)
+
+-    pathSecrets[nextIndex] = nextSecret
+-    currentIndex = nextIndex
++      pathSecrets[nextIndex] = nextSecret
++      currentIndex = nextIndex
++    }
++    return pathSecrets
++  } catch (error) {
++    wipeDerivedPathSecrets(pathSecrets, pathSecret)
++    throw error
+   }
++}
+
+-  return pathSecrets
++export function wipeDerivedPathSecrets(path: PathSecrets, initialSecret: Uint8Array): void {
++  for (const secret of Object.values(path)) {
++    if (secret !== initialSecret) zeroOutUint8Array(secret)
++  }
+ }
+diff --git a/src/privateKeyPath.ts b/src/privateKeyPath.ts
+index 5415b3a..78c90bc 100644
+--- a/src/privateKeyPath.ts
++++ b/src/privateKeyPath.ts
+@@ -3,9 +3,12 @@ import { Decoder, mapDecoders } from "./codec/tlsDecoder.js"
+ import { BufferEncoder, contramapBufferEncoders } from "./codec/tlsEncoder.js"
+ import { decodeNumberRecord, decodeVarLenData, numberRecordEncoder, varLenDataEncoder } from "./codec/variableLength.js"
+ import { CiphersuiteImpl } from "./crypto/ciphersuite.js"
+-import { deriveSecret } from "./crypto/kdf.js"
+-import { PathSecrets } from "./pathSecrets.js"
++import { CryptoVerificationError } from "./mlsError.js"
++import { RatchetTree } from "./ratchetTree.js"
++import { constantTimeEqual } from "./util/constantTimeCompare.js"
++import { deriveNodeKeyPair, PathSecrets } from "./pathSecrets.js"
+ import { leafToNodeIndex, toLeafIndex } from "./treemath.js"
++import { zeroOutUint8Array } from "./util/byteArray.js"
+
+ /** @public */
+ export interface PrivateKeyPath {
+@@ -40,17 +43,27 @@ export async function toPrivateKeyPath(
+   pathSecrets: PathSecrets,
+   leafIndex: number,
+   cs: CiphersuiteImpl,
++  welcomeTree?: RatchetTree,
+ ): Promise<PrivateKeyPath> {
+-  const asArray: [number, Uint8Array][] = await Promise.all(
+-    Object.entries(pathSecrets).map(async ([nodeIndex, pathSecret]) => {
+-      const nodeSecret = await deriveSecret(pathSecret, "node", cs.kdf)
+-      const { privateKey } = await cs.hpke.deriveKeyPair(nodeSecret)
++  const privateKeys: Record<number, Uint8Array> = {}
++  try {
++    for (const [nodeIndex, pathSecret] of Object.entries(pathSecrets)) {
++      const { privateKey, publicKey } = await deriveNodeKeyPair(pathSecret, cs)
+
+-      return [Number(nodeIndex), await cs.hpke.exportPrivateKey(privateKey)] as const
+-    }),
+-  )
+-
+-  const privateKeys: Record<number, Uint8Array> = Object.fromEntries(asArray)
+-
+-  return { leafIndex, privateKeys }
++      if (welcomeTree !== undefined) {
++        const node = welcomeTree[Number(nodeIndex)]
++        if (
++          node?.nodeType !== "parent" ||
++          !constantTimeEqual(await cs.hpke.exportPublicKey(publicKey), node.parent.hpkePublicKey)
++        ) {
++          throw new CryptoVerificationError("Welcome path key does not match the ratchet tree")
++        }
++      }
++      privateKeys[Number(nodeIndex)] = await cs.hpke.exportPrivateKey(privateKey)
++    }
++    return { leafIndex, privateKeys }
++  } catch (error) {
++    for (const key of Object.values(privateKeys)) zeroOutUint8Array(key)
++    throw error
++  }
+ }
+diff --git a/src/privateMessage.ts b/src/privateMessage.ts
+index efe797e..be17eae 100644
+--- a/src/privateMessage.ts
++++ b/src/privateMessage.ts
+@@ -1,3 +1,4 @@
++import { zeroOutUint8Array } from "./util/byteArray.js"
+ import { AuthenticatedContent } from "./authenticatedContent.js"
+ import { decodeUint64, uint64Encoder } from "./codec/number.js"
+ import { Decoder, mapDecoders } from "./codec/tlsDecoder.js"
+@@ -166,16 +167,22 @@ export async function decryptSenderData(
+   cs: CiphersuiteImpl,
+ ): Promise<SenderData | undefined> {
+   const key = await expandSenderDataKey(cs, senderDataSecret, msg.ciphertext)
+-  const nonce = await expandSenderDataNonce(cs, senderDataSecret, msg.ciphertext)
+-
+-  const aad: SenderDataAAD = {
+-    groupId: msg.groupId,
+-    epoch: msg.epoch,
+-    contentType: msg.contentType,
++  let nonce: Uint8Array | undefined
++  let decrypted: Uint8Array | undefined
++  try {
++    nonce = await expandSenderDataNonce(cs, senderDataSecret, msg.ciphertext)
++    const { groupId, epoch, contentType } = msg
++    const aad = encode(senderDataAADEncoder)({ groupId, epoch, contentType })
++    decrypted = await cs.hpke.decryptAead(key, nonce, aad, msg.encryptedSenderData)
++    const decoded = decodeSenderData(decrypted, 0)
++    if (decoded === undefined || decoded[1] !== decrypted.length) return undefined
++    const sender = decoded[0]
++    return { ...sender, reuseGuard: sender.reuseGuard.slice() as SenderData["reuseGuard"] }
++  } finally {
++    zeroOutUint8Array(key)
++    if (nonce !== undefined) zeroOutUint8Array(nonce)
++    if (decrypted !== undefined) zeroOutUint8Array(decrypted)
+   }
+-
+-  const decrypted = await cs.hpke.decryptAead(key, nonce, encode(senderDataAADEncoder)(aad), msg.encryptedSenderData)
+-  return decodeSenderData(decrypted, 0)?.[0]
+ }
+
+ export async function encryptSenderData(
+@@ -186,9 +193,17 @@ export async function encryptSenderData(
+   cs: CiphersuiteImpl,
+ ): Promise<Uint8Array> {
+   const key = await expandSenderDataKey(cs, senderDataSecret, ciphertext)
+-  const nonce = await expandSenderDataNonce(cs, senderDataSecret, ciphertext)
+-
+-  return await cs.hpke.encryptAead(key, nonce, encode(senderDataAADEncoder)(aad), encode(senderDataEncoder)(senderData))
++  let nonce: Uint8Array | undefined
++  let plaintext: Uint8Array | undefined
++  try {
++    nonce = await expandSenderDataNonce(cs, senderDataSecret, ciphertext)
++    plaintext = encode(senderDataEncoder)(senderData)
++    return await cs.hpke.encryptAead(key, nonce, encode(senderDataAADEncoder)(aad), plaintext)
++  } finally {
++    zeroOutUint8Array(key)
++    if (nonce !== undefined) zeroOutUint8Array(nonce)
++    if (plaintext !== undefined) zeroOutUint8Array(plaintext)
++  }
+ }
+
+ export function toAuthenticatedContent(
+diff --git a/src/secretTree.ts b/src/secretTree.ts
+index 1419958..5fc819e 100644
+--- a/src/secretTree.ts
++++ b/src/secretTree.ts
+@@ -13,24 +13,39 @@ import { ContentTypeName } from "./contentType.js"
+ import { CiphersuiteImpl } from "./crypto/ciphersuite.js"
+ import { Kdf, expandWithLabel, deriveTreeSecret } from "./crypto/kdf.js"
+ import { KeyRetentionConfig } from "./keyRetentionConfig.js"
+-import { InternalError, ValidationError } from "./mlsError.js"
++import { InternalError, UnavailableGenerationError, ValidationError } from "./mlsError.js"
+ import { ReuseGuard, SenderData } from "./sender.js"
+ import { nodeWidth, root, right, isLeaf, left, leafToNodeIndex, NodeIndex, toLeafIndex } from "./treemath.js"
++import { zeroOutUint8Array } from "./util/byteArray.js"
+
+ /** @public */
+ export interface GenerationSecret {
+   secret: Uint8Array
+   generation: number
+-  unusedGenerations: Record<number, Uint8Array>
++  unusedGenerations: Record<number, GenerationKey>
+ }
+
++interface GenerationKey {
++  key: Uint8Array
++  baseNonce: Uint8Array
++}
++
++const generationKeyEncoder: BufferEncoder<GenerationKey> = contramapBufferEncoders(
++  [varLenDataEncoder, varLenDataEncoder],
++  ({ key, baseNonce }) => [key, baseNonce] as const,
++)
++const decodeGenerationKey: Decoder<GenerationKey> = mapDecoders(
++  [decodeVarLenData, decodeVarLenData],
++  (key, baseNonce) => ({ key, baseNonce }),
++)
++
+ export const generationSecretEncoder: BufferEncoder<GenerationSecret> = contramapBufferEncoders(
+-  [varLenDataEncoder, uint32Encoder, numberRecordEncoder(uint32Encoder, varLenDataEncoder)],
++  [varLenDataEncoder, uint32Encoder, numberRecordEncoder(uint32Encoder, generationKeyEncoder)],
+   (gs) => [gs.secret, gs.generation, gs.unusedGenerations] as const,
+ )
+
+ export const decodeGenerationSecret: Decoder<GenerationSecret> = mapDecoders(
+-  [decodeVarLenData, decodeUint32, decodeNumberRecord(decodeUint32, decodeVarLenData)],
++  [decodeVarLenData, decodeUint32, decodeNumberRecord(decodeUint32, decodeGenerationKey)],
+   (secret, generation, unusedGenerations) => ({
+     secret,
+     generation,
+@@ -65,15 +80,15 @@ export const secretTreeEncoder: BufferEncoder<SecretTree> = varLenTypeEncoder(se
+ export const decodeSecretTree: Decoder<SecretTree> = decodeVarLenType(decodeSecretTreeNode)
+
+ export function allSecretTreeValues(tree: SecretTree): Uint8Array[] {
+-  const arr = new Array<Uint8Array>(tree.length * 2)
++  const arr: Uint8Array[] = []
+   for (const node of tree) {
+     arr.push(node.application.secret)
+     arr.push(node.handshake.secret)
+     for (const gen of Object.values(node.application.unusedGenerations)) {
+-      arr.push(gen)
++      arr.push(gen.key, gen.baseNonce)
+     }
+     for (const gen of Object.values(node.handshake.unusedGenerations)) {
+-      arr.push(gen)
++      arr.push(gen.key, gen.baseNonce)
+     }
+   }
+   return arr
+@@ -86,27 +101,34 @@ export interface ConsumeRatchetResult {
+   generation: number
+   newTree: SecretTree
+   consumed: Uint8Array[]
++  discard: () => void
+ }
+
+-function scaffoldSecretTree(leafWidth: number, encryptionSecret: Uint8Array, kdf: Kdf): Promise<Uint8Array[]> {
++export async function createSecretTree(leafWidth: number, encryptionSecret: Uint8Array, kdf: Kdf): Promise<SecretTree> {
+   const tree = new Array<Uint8Array>(nodeWidth(leafWidth))
+   const rootIndex = root(leafWidth)
+-
+   tree[rootIndex] = encryptionSecret
+-  return deriveChildren(tree, rootIndex, kdf)
+-}
+-
+-export async function createSecretTree(leafWidth: number, encryptionSecret: Uint8Array, kdf: Kdf): Promise<SecretTree> {
+-  const tree = await scaffoldSecretTree(leafWidth, encryptionSecret, kdf)
+-
+-  return await Promise.all(
+-    tree.map(async (secret) => {
++  const initialized: Uint8Array[] = []
++  try {
++    await deriveChildren(tree, rootIndex, kdf)
++    const result: SecretTree = []
++    for (const secret of tree) {
+       const application = await createRatchetRoot(secret, "application", kdf)
++      initialized.push(application.secret)
+       const handshake = await createRatchetRoot(secret, "handshake", kdf)
+-
+-      return { handshake, application }
+-    }),
+-  )
++      initialized.push(handshake.secret)
++      result.push({ application, handshake })
++    }
++    return result
++  } catch (error) {
++    for (const secret of initialized) zeroOutUint8Array(secret)
++    throw error
++  } finally {
++    // The caller owns the original encryption secret.
++    for (const secret of tree) {
++      if (secret !== undefined && secret !== encryptionSecret) zeroOutUint8Array(secret)
++    }
++  }
+ }
+
+ async function deriveChildren(tree: Uint8Array[], nodeIndex: NodeIndex, kdf: Kdf): Promise<Uint8Array[]> {
+@@ -119,10 +141,8 @@ async function deriveChildren(tree: Uint8Array[], nodeIndex: NodeIndex, kdf: Kdf
+   if (parentSecret === undefined) throw new InternalError("Bad node index for secret tree")
+   const leftSecret = await expandWithLabel(parentSecret, "tree", new TextEncoder().encode("left"), kdf.size, kdf)
+
+-  const rightSecret = await expandWithLabel(parentSecret, "tree", new TextEncoder().encode("right"), kdf.size, kdf)
+-
+   tree[l] = leftSecret
+-  tree[r] = rightSecret
++  tree[r] = await expandWithLabel(parentSecret, "tree", new TextEncoder().encode("right"), kdf.size, kdf)
+
+   return deriveChildren(await deriveChildren(tree, l, kdf), r, kdf)
+ }
+@@ -135,90 +155,72 @@ export async function deriveKey(secret: Uint8Array, generation: number, cs: Ciph
+   return await deriveTreeSecret(secret, "key", generation, cs.hpke.keyLength, cs.kdf)
+ }
+
+-export async function ratchetUntil(
+-  current: GenerationSecret,
+-  desiredGen: number,
+-  config: KeyRetentionConfig,
+-  kdf: Kdf,
+-): Promise<[GenerationSecret, Uint8Array[]]> {
+-  const generationDifference = desiredGen - current.generation
+-
+-  if (generationDifference > config.maximumForwardRatchetSteps)
+-    throw new ValidationError("Desired generation too far in the future")
+-
++// The old receive state remains usable until AEAD, signature, and application context have passed.
++function ratchetTransition() {
++  const allocated = new Set<Uint8Array>()
+   const consumed: Uint8Array[] = []
+-  let result: GenerationSecret = { ...current }
+-
+-  for (let i = 0; i < generationDifference; i++) {
+-    const nextSecret = await deriveTreeSecret(result.secret, "secret", result.generation, kdf.size, kdf)
+-
+-    const [updated, old] = updateUnusedGenerations(result, config.retainKeysForGenerations)
+-    consumed.push(...old)
+-
+-    result = {
+-      secret: nextSecret,
+-      generation: result.generation + 1,
+-      unusedGenerations: updated,
+-    }
++  return {
++    consumed,
++    track(bytes: Uint8Array) {
++      allocated.add(bytes)
++      return bytes
++    },
++    consume(bytes: Uint8Array) {
++      if (allocated.delete(bytes)) zeroOutUint8Array(bytes)
++      else consumed.push(bytes)
++    },
++    discard() {
++      for (const bytes of allocated) zeroOutUint8Array(bytes)
++      allocated.clear()
++    },
+   }
+-
+-  return [result, consumed]
+ }
+
+-function updateUnusedGenerations(
+-  s: GenerationSecret,
+-  retainGenerationsMax: number,
+-): [Record<number, Uint8Array>, Uint8Array[]] {
+-  const withNew: Record<number, Uint8Array> = { ...s.unusedGenerations, [s.generation]: s.secret }
+-
+-  const generations = Object.keys(withNew)
++type RatchetTransition = ReturnType<typeof ratchetTransition>
+
+-  const result: [Record<number, Uint8Array>, Uint8Array[]] =
+-    generations.length >= retainGenerationsMax ? removeOldGenerations(withNew, retainGenerationsMax) : [withNew, []]
+-
+-  return result
++async function deriveGenerationKey(
++  secret: Uint8Array,
++  generation: number,
++  cs: CiphersuiteImpl,
++  transition: RatchetTransition,
++) {
++  const key = transition.track(await deriveKey(secret, generation, cs))
++  const baseNonce = transition.track(await deriveNonce(secret, generation, cs))
++  return { key, baseNonce }
+ }
+
+-function removeOldGenerations(
+-  unusedGenerations: Record<number, Uint8Array>,
+-  max: number,
+-): [Record<number, Uint8Array>, Uint8Array[]] {
+-  const generations = Object.keys(unusedGenerations)
+-    .map(Number)
+-    .sort((a, b) => a - b)
+-
+-  const cutoff = generations.length - max
+-
+-  const consumed = new Array<Uint8Array>()
+-  const record: Record<number, Uint8Array> = {}
+-
+-  for (const [n, gen] of generations.entries()) {
+-    const value = unusedGenerations[gen]!
+-    if (n < cutoff) {
+-      consumed.push(value)
+-    } else {
+-      record[gen] = value
+-    }
+-  }
+-
+-  return [record, consumed]
++function applyReuseGuard(nonce: Uint8Array, reuseGuard: Uint8Array): Uint8Array {
++  if (nonce.length < 4 || reuseGuard.length !== 4) throw new ValidationError("Reuse guard or nonce incorrect length")
++  for (let i = 0; i < 4; i++) nonce[i]! ^= reuseGuard[i]!
++  return nonce
+ }
+
+-export async function derivePrivateMessageNonce(
+-  secret: Uint8Array,
++async function advanceRatchet(
++  current: GenerationSecret,
+   generation: number,
+-  reuseGuard: Uint8Array,
++  retain: number,
+   cs: CiphersuiteImpl,
+-): Promise<Uint8Array> {
+-  const nonce = await deriveNonce(secret, generation, cs)
+-
+-  if (nonce.length >= 4 && reuseGuard.length >= 4) {
+-    for (let i = 0; i < 4; i++) {
+-      nonce[i]! ^= reuseGuard[i]!
+-    }
+-  } else throw new ValidationError("Reuse guard or nonce incorrect length")
++  transition: RatchetTransition,
++): Promise<{ state: GenerationSecret; material: GenerationKey }> {
++  const oldest = generation - retain
++  const unusedGenerations: Record<number, GenerationKey> = {}
++  for (const [index, material] of Object.entries(current.unusedGenerations)) {
++    if (Number(index) < oldest) transition.consumed.push(material.key, material.baseNonce)
++    else unusedGenerations[Number(index)] = material
++  }
+
+-  return nonce
++  let secret = current.secret
++  for (let index = current.generation; index < generation; index++) {
++    // Only an independent AEAD key and base nonce can survive a skip.
++    if (index >= oldest) unusedGenerations[index] = await deriveGenerationKey(secret, index, cs, transition)
++    const next = transition.track(await deriveTreeSecret(secret, "secret", index, cs.kdf.size, cs.kdf))
++    transition.consume(secret)
++    secret = next
++  }
++  const material = await deriveGenerationKey(secret, generation, cs, transition)
++  const next = transition.track(await deriveTreeSecret(secret, "secret", generation, cs.kdf.size, cs.kdf))
++  transition.consume(secret)
++  return { state: { secret: next, generation: generation + 1, unusedGenerations }, material }
+ }
+
+ export async function ratchetToGeneration(
+@@ -231,40 +233,11 @@ export async function ratchetToGeneration(
+   const index = leafToNodeIndex(toLeafIndex(senderData.leafIndex))
+   const node = tree[index]
+   if (node === undefined) throw new InternalError("Bad node index for secret tree")
+-
+-  const ratchet = ratchetForContentType(node, contentType)
+-
+-  if (ratchet.generation > senderData.generation) {
+-    const desired = ratchet.unusedGenerations[senderData.generation]
+-
+-    if (desired !== undefined) {
+-      const { [senderData.generation]: _, ...removedDesiredGen } = ratchet.unusedGenerations
+-      const ratchetState = { ...ratchet, unusedGenerations: removedDesiredGen }
+-
+-      return await createRatchetResultWithSecret(
+-        node,
+-        index,
+-        desired,
+-        senderData.generation,
+-        senderData.reuseGuard,
+-        tree,
+-        contentType,
+-        [],
+-        cs,
+-        ratchetState,
+-      )
+-    }
+-    throw new ValidationError("Desired gen in the past")
+-  }
+-
+-  const [currentSecret, consumed] = await ratchetUntil(
+-    ratchetForContentType(node, contentType),
+-    senderData.generation,
+-    config,
+-    cs.kdf,
+-  )
+-
+-  return createRatchetResult(node, index, currentSecret, senderData.reuseGuard, tree, contentType, consumed, cs)
++  const current = ratchetForContentType(node, contentType)
++  const { generation, reuseGuard } = senderData
++  if (generation - current.generation > config.maximumForwardRatchetSteps)
++    throw new ValidationError("Desired generation too far in the future")
++  return prepareRatchet(tree, index, node, contentType, generation, reuseGuard, config.retainKeysForGenerations, cs)
+ }
+
+ export async function consumeRatchet(
+@@ -275,83 +248,53 @@ export async function consumeRatchet(
+ ): Promise<ConsumeRatchetResult> {
+   const node = tree[index]
+   if (node === undefined) throw new InternalError("Bad node index for secret tree")
+-
+-  const currentSecret = ratchetForContentType(node, contentType)
++  const { generation } = ratchetForContentType(node, contentType)
+   const reuseGuard = cs.rng.randomBytes(4) as ReuseGuard
+-
+-  return createRatchetResult(node, index, currentSecret, reuseGuard, tree, contentType, [], cs)
++  return prepareRatchet(tree, index, node, contentType, generation, reuseGuard, 0, cs)
+ }
+
+-async function createRatchetResult(
+-  node: SecretTreeNode,
+-  index: number,
+-  currentSecret: GenerationSecret,
+-  reuseGuard: ReuseGuard,
++async function prepareRatchet(
+   tree: SecretTree,
+-  contentType: ContentTypeName,
+-  consumed: Uint8Array[],
+-  cs: CiphersuiteImpl,
+-): Promise<ConsumeRatchetResult> {
+-  const nextSecret = await deriveTreeSecret(
+-    currentSecret.secret,
+-    "secret",
+-    currentSecret.generation,
+-    cs.kdf.size,
+-    cs.kdf,
+-  )
+-
+-  const ratchetState = { ...currentSecret, secret: nextSecret, generation: currentSecret.generation + 1 }
+-
+-  return await createRatchetResultWithSecret(
+-    node,
+-    index,
+-    currentSecret.secret,
+-    currentSecret.generation,
+-    reuseGuard,
+-    tree,
+-    contentType,
+-    consumed,
+-    cs,
+-    ratchetState,
+-  )
+-}
+-
+-async function createRatchetResultWithSecret(
+-  node: SecretTreeNode,
+   index: number,
+-  secret: Uint8Array,
++  node: SecretTreeNode,
++  contentType: ContentTypeName,
+   generation: number,
+   reuseGuard: ReuseGuard,
+-  tree: SecretTree,
+-  contentType: ContentTypeName,
+-  consumed: Uint8Array[],
++  retain: number,
+   cs: CiphersuiteImpl,
+-  ratchetState: GenerationSecret,
+ ): Promise<ConsumeRatchetResult> {
+-  const { nonce, key } = await createKeyAndNonce(secret, generation, reuseGuard, cs)
+-
+-  const newNode =
+-    contentType === "application" ? { ...node, application: ratchetState } : { ...node, handshake: ratchetState }
+-
+-  const newTree = tree.slice()
+-  newTree[index] = newNode
+-
+-  return {
+-    generation: generation,
+-    reuseGuard,
+-    nonce,
+-    key,
+-    newTree,
+-    consumed: [...consumed, secret, key],
++  const transition = ratchetTransition()
++  const current = ratchetForContentType(node, contentType)
++  try {
++    let state: GenerationSecret
++    let key: Uint8Array
++    let nonce: Uint8Array
++    if (generation < current.generation) {
++      const { [generation]: material, ...unusedGenerations } = current.unusedGenerations
++      if (material === undefined) throw new UnavailableGenerationError(index / 2)
++      state = { ...current, unusedGenerations }
++      key = material.key
++      nonce = transition.track(material.baseNonce.slice())
++      transition.consumed.push(material.key, material.baseNonce)
++    } else {
++      const advanced = await advanceRatchet(current, generation, retain, cs, transition)
++      state = advanced.state
++      key = advanced.material.key
++      nonce = advanced.material.baseNonce
++      transition.consumed.push(key)
++    }
++    applyReuseGuard(nonce, reuseGuard)
++    transition.consumed.push(nonce)
++
++    const newTree = tree.slice()
++    newTree[index] = contentType === "application" ? { ...node, application: state } : { ...node, handshake: state }
++    return { generation, reuseGuard, nonce, key, newTree, consumed: transition.consumed, discard: transition.discard }
++  } catch (error) {
++    transition.discard()
++    throw error
+   }
+ }
+
+-async function createKeyAndNonce(secret: Uint8Array, generation: number, reuseGuard: ReuseGuard, cs: CiphersuiteImpl) {
+-  const key = await deriveKey(secret, generation, cs)
+-  const nonce = await derivePrivateMessageNonce(secret, generation, reuseGuard, cs)
+-  return { nonce, key }
+-}
+-
+ function ratchetForContentType(node: SecretTreeNode, contentType: ContentTypeName): GenerationSecret {
+   switch (contentType) {
+     case "application":
+diff --git a/src/updatePath.ts b/src/updatePath.ts
+index 3b2f3c4..5c29bdb 100644
+--- a/src/updatePath.ts
++++ b/src/updatePath.ts
+@@ -14,6 +14,7 @@ import {
+   signLeafNodeCommit,
+ } from "./leafNode.js"
+ import { calculateParentHash } from "./parentHash.js"
++import { deriveNodeKeyPair } from "./pathSecrets.js"
+ import {
+   filteredDirectPath,
+   filteredDirectPathAndCopathResolution,
+@@ -24,6 +25,7 @@ import {
+ import { treeHashRoot } from "./treeHash.js"
+ import { directPath, isAncestor, LeafIndex, leafToNodeIndex, leafWidth, NodeIndex } from "./treemath.js"
+ import { constantTimeEqual } from "./util/constantTimeCompare.js"
++import { zeroOutUint8Array } from "./util/byteArray.js"
+ import { decodeHpkeCiphertext, hpkeCiphertextEncoder, HPKECiphertext } from "./hpkeCiphertext.js"
+ import { InternalError, ValidationError } from "./mlsError.js"
+
+@@ -81,95 +83,81 @@ export async function createUpdatePath(
+   if (originalLeafNode === undefined || originalLeafNode.nodeType === "parent")
+     throw new InternalError("Expected non-blank leaf node")
+
+-  const pathSecret = cs.rng.randomBytes(cs.kdf.size)
+-
+-  const leafNodeSecret = await deriveSecret(pathSecret, "node", cs.kdf)
+-  const leafKeypair = await cs.hpke.deriveKeyPair(leafNodeSecret)
+-
+-  const fdp = filteredDirectPathAndCopathResolution(senderLeafIndex, originalTree)
+-
+-  const copy = originalTree.slice()
+-  blankStructuralDirectPath(copy, senderLeafIndex)
+-
+-  const [ps, updatedTree]: [PathSecret[], RatchetTree] = await applyInitialTreeUpdate(
+-    fdp,
+-    pathSecret,
+-    senderLeafIndex,
+-    copy,
+-    cs,
+-    new Set(excludeNodes),
+-  )
+-
+-  const treeWithHashes = await insertParentHashes(fdp, updatedTree, cs)
+-
+-  const leafParentHash = await calculateParentHash(treeWithHashes, leafToNodeIndex(senderLeafIndex), cs.hash)
++  const leafPathSecret = cs.rng.randomBytes(cs.kdf.size)
++  const pathSecrets: PathSecret[] = []
++  try {
++    const leafKeypair = await deriveNodeKeyPair(leafPathSecret, cs)
++    const fdp = filteredDirectPathAndCopathResolution(senderLeafIndex, originalTree)
++    const copy = originalTree.slice()
++    blankStructuralDirectPath(copy, senderLeafIndex)
++
++    await applyInitialTreeUpdate(fdp, leafPathSecret, copy, cs, new Set(excludeNodes), pathSecrets)
++    const treeWithHashes = await insertParentHashes(fdp, copy, cs)
++
++    const leafParentHash = await calculateParentHash(treeWithHashes, leafToNodeIndex(senderLeafIndex), cs.hash)
++
++    const updatedLeafNodeTbs: LeafNodeTBSCommit = {
++      leafNodeSource: "commit",
++      hpkePublicKey: await cs.hpke.exportPublicKey(leafKeypair.publicKey),
++      extensions: originalLeafNode.leaf.extensions,
++      capabilities: originalLeafNode.leaf.capabilities,
++      credential: originalLeafNode.leaf.credential,
++      signaturePublicKey: originalLeafNode.leaf.signaturePublicKey,
++      parentHash: leafParentHash[0],
++      groupId: groupContext.groupId,
++      leafIndex: senderLeafIndex,
++    }
+
+-  const updatedLeafNodeTbs: LeafNodeTBSCommit = {
+-    leafNodeSource: "commit",
+-    hpkePublicKey: await cs.hpke.exportPublicKey(leafKeypair.publicKey),
+-    extensions: originalLeafNode.leaf.extensions,
+-    capabilities: originalLeafNode.leaf.capabilities,
+-    credential: originalLeafNode.leaf.credential,
+-    signaturePublicKey: originalLeafNode.leaf.signaturePublicKey,
+-    parentHash: leafParentHash[0],
+-    groupId: groupContext.groupId,
+-    leafIndex: senderLeafIndex,
+-  }
++    const updatedLeafNode = await signLeafNodeCommit(updatedLeafNodeTbs, signaturePrivateKey, cs.signature)
+
+-  const updatedLeafNode = await signLeafNodeCommit(updatedLeafNodeTbs, signaturePrivateKey, cs.signature)
++    treeWithHashes[leafToNodeIndex(senderLeafIndex)] = {
++      nodeType: "leaf",
++      leaf: updatedLeafNode,
++    }
+
+-  treeWithHashes[leafToNodeIndex(senderLeafIndex)] = {
+-    nodeType: "leaf",
+-    leaf: updatedLeafNode,
+-  }
++    const updatedTreeHash = await treeHashRoot(treeWithHashes, cs.hash)
+
+-  const updatedTreeHash = await treeHashRoot(treeWithHashes, cs.hash)
++    const updatedGroupContext: GroupContext = {
++      ...groupContext,
++      treeHash: updatedTreeHash,
++      epoch: groupContext.epoch + 1n,
++    }
+
+-  const updatedGroupContext: GroupContext = {
+-    ...groupContext,
+-    treeHash: updatedTreeHash,
+-    epoch: groupContext.epoch + 1n,
++    // Recipients use their original tree keys to open the UpdatePath.
++    const updatePathNodes: UpdatePathNode[] = []
++    for (const pathSecret of pathSecrets) {
++      updatePathNodes.push(await encryptSecretForPath(originalTree, treeWithHashes, updatedGroupContext, cs, pathSecret))
++    }
++    const updatePath: UpdatePath = { leafNode: updatedLeafNode, nodes: updatePathNodes }
++    return [treeWithHashes, updatePath, pathSecrets, leafKeypair.privateKey]
++  } catch (error) {
++    for (const { secret } of pathSecrets) zeroOutUint8Array(secret)
++    throw error
++  } finally {
++    zeroOutUint8Array(leafPathSecret)
+   }
+-
+-  // we have to remove the leaf secret since we don't send it to anyone
+-  const pathSecrets = ps.slice(0, ps.length - 1).reverse()
+-
+-  // we have to pass the old tree here since the receiver won't have the updated public keys yet
+-  const updatePathNodes: UpdatePathNode[] = await Promise.all(
+-    pathSecrets.map(encryptSecretsForPath(originalTree, treeWithHashes, updatedGroupContext, cs)),
+-  )
+-
+-  const updatePath: UpdatePath = { leafNode: updatedLeafNode, nodes: updatePathNodes }
+-
+-  return [treeWithHashes, updatePath, pathSecrets, leafKeypair.privateKey] as const
+ }
+
+-function encryptSecretsForPath(
++async function encryptSecretForPath(
+   originalTree: RatchetTree,
+   updatedTree: RatchetTree,
+   updatedGroupContext: GroupContext,
+   cs: CiphersuiteImpl,
+-): (pathSecret: PathSecret) => Promise<UpdatePathNode> {
+-  return async (pathSecret) => {
+-    const key = getHpkePublicKey(updatedTree[pathSecret.nodeIndex]!)
+-
+-    const res: UpdatePathNode = {
+-      hpkePublicKey: key,
+-      encryptedPathSecret: await Promise.all(
+-        pathSecret.sendTo.map(async (nodeIndex) => {
+-          const { ct, enc } = await encryptWithLabel(
+-            await cs.hpke.importPublicKey(getHpkePublicKey(originalTree[nodeIndex]!)),
+-            "UpdatePathNode",
+-            encode(groupContextEncoder)(updatedGroupContext),
+-            pathSecret.secret,
+-            cs.hpke,
+-          )
+-          return { ciphertext: ct, kemOutput: enc }
+-        }),
+-      ),
+-    }
+-    return res
++  pathSecret: PathSecret,
++): Promise<UpdatePathNode> {
++  const hpkePublicKey = getHpkePublicKey(updatedTree[pathSecret.nodeIndex]!)
++  const encryptedPathSecret: HPKECiphertext[] = []
++  for (const nodeIndex of pathSecret.sendTo) {
++    const { ct, enc } = await encryptWithLabel(
++      await cs.hpke.importPublicKey(getHpkePublicKey(originalTree[nodeIndex]!)),
++      "UpdatePathNode",
++      encode(groupContextEncoder)(updatedGroupContext),
++      pathSecret.secret,
++      cs.hpke,
++    )
++    encryptedPathSecret.push({ ciphertext: ct, kemOutput: enc })
+   }
++  return { hpkePublicKey, encryptedPathSecret }
+ }
+
+ async function insertParentHashes(
+@@ -189,44 +177,32 @@ async function insertParentHashes(
+   return tree
+ }
+
+-/**
+- * Inserts new public keys from a single secret in the update path and returns the resulting tree along with the secrets along the path
+- * Note that the path secrets are returned root to leaf
+- */
++// Record ownership as each secret is derived so the caller can wipe a partial path.
+ async function applyInitialTreeUpdate(
+   fdp: { resolution: NodeIndex[]; nodeIndex: NodeIndex }[],
+-  pathSecret: Uint8Array,
+-  senderLeafIndex: LeafIndex,
++  leafPathSecret: Uint8Array,
+   tree: RatchetTree,
+   cs: CiphersuiteImpl,
+-  excludeNodes: Set<NodeIndex> = new Set(),
+-): Promise<[PathSecret[], RatchetTree]> {
+-  return await fdp.reduce(
+-    async (acc, { nodeIndex, resolution }) => {
+-      const [pathSecrets, tree] = await acc
+-      const lastPathSecret = pathSecrets[0]!
+-      const nextPathSecret = await deriveSecret(lastPathSecret.secret, "path", cs.kdf)
+-      const nextNodeSecret = await deriveSecret(nextPathSecret, "node", cs.kdf)
+-      const { publicKey } = await cs.hpke.deriveKeyPair(nextNodeSecret)
+-
+-      tree[nodeIndex] = {
+-        nodeType: "parent",
+-        parent: {
+-          hpkePublicKey: await cs.hpke.exportPublicKey(publicKey),
+-          parentHash: new Uint8Array(),
+-          unmergedLeaves: [],
+-        },
+-      }
+-
+-      const sendTo =
+-        excludeNodes.size === 0 ? resolution : resolution.filter((nodeIndex) => !excludeNodes.has(nodeIndex))
+-      return [[{ nodeIndex, secret: nextPathSecret, sendTo }, ...pathSecrets], tree]
+-    },
+-    Promise.resolve([[{ secret: pathSecret, nodeIndex: leafToNodeIndex(senderLeafIndex), sendTo: [] }], tree] as [
+-      PathSecret[],
+-      RatchetTree,
+-    ]),
+-  )
++  excludeNodes: Set<NodeIndex>,
++  pathSecrets: PathSecret[],
++): Promise<void> {
++  let previous = leafPathSecret
++  for (const { nodeIndex, resolution } of fdp) {
++    const secret = await deriveSecret(previous, "path", cs.kdf)
++    const sendTo = excludeNodes.size === 0 ? resolution : resolution.filter((index) => !excludeNodes.has(index))
++    pathSecrets.push({ nodeIndex, secret, sendTo })
++    previous = secret
++
++    const { publicKey } = await deriveNodeKeyPair(secret, cs)
++    tree[nodeIndex] = {
++      nodeType: "parent",
++      parent: {
++        hpkePublicKey: await cs.hpke.exportPublicKey(publicKey),
++        parentHash: new Uint8Array(),
++        unmergedLeaves: [],
++      },
++    }
++  }
+ }
+
+ function blankStructuralDirectPath(tree: RatchetTree, senderLeafIndex: LeafIndex): void {
+diff --git a/src/welcome.ts b/src/welcome.ts
+index d5007b3..db942a9 100644
+--- a/src/welcome.ts
++++ b/src/welcome.ts
+@@ -1,4 +1,4 @@
+-import { Decoder, mapDecoders } from "./codec/tlsDecoder.js"
++import { decodeExact, Decoder, mapDecoders } from "./codec/tlsDecoder.js"
+ import { contramapBufferEncoders, BufferEncoder, encode, Encoder } from "./codec/tlsEncoder.js"
+ import { decodeVarLenData, decodeVarLenType, varLenDataEncoder, varLenTypeEncoder } from "./codec/variableLength.js"
+ import { CiphersuiteImpl, CiphersuiteName, ciphersuiteEncoder, decodeCiphersuite } from "./crypto/ciphersuite.js"
+@@ -8,6 +8,7 @@ import { decodeGroupInfo, groupInfoEncoder, extractWelcomeSecret, GroupInfo } fr
+ import { decodeGroupSecrets, GroupSecrets, groupSecretsEncoder } from "./groupSecrets.js"
+ import { HPKECiphertext, hpkeCiphertextEncoder, decodeHpkeCiphertext } from "./hpkeCiphertext.js"
+ import { ValidationError } from "./mlsError.js"
++import { zeroOutUint8Array } from "./util/byteArray.js"
+ import { constantTimeEqual } from "./util/constantTimeCompare.js"
+
+ /** @public */
+@@ -61,10 +62,14 @@ export async function encryptGroupInfo(
+   cs: CiphersuiteImpl,
+ ): Promise<Uint8Array> {
+   const key = await welcomeKey(welcomeSecret, cs)
+-  const nonce = await welcomeNonce(welcomeSecret, cs)
+-  const encrypted = await cs.hpke.encryptAead(key, nonce, undefined, encode(groupInfoEncoder)(groupInfo))
+-
+-  return encrypted
++  let nonce: Uint8Array | undefined
++  try {
++    nonce = await welcomeNonce(welcomeSecret, cs)
++    return await cs.hpke.encryptAead(key, nonce, undefined, encode(groupInfoEncoder)(groupInfo))
++  } finally {
++    zeroOutUint8Array(key)
++    if (nonce !== undefined) zeroOutUint8Array(nonce)
++  }
+ }
+
+ export async function decryptGroupInfo(
+@@ -75,21 +80,32 @@ export async function decryptGroupInfo(
+ ): Promise<GroupInfo | undefined> {
+   const welcomeSecret = await extractWelcomeSecret(joinerSecret, pskSecret, cs.kdf)
+
+-  const key = await welcomeKey(welcomeSecret, cs)
+-  const nonce = await welcomeNonce(welcomeSecret, cs)
+-  const decrypted = await cs.hpke.decryptAead(key, nonce, undefined, w.encryptedGroupInfo)
+-
+-  const decoded = decodeGroupInfo(decrypted, 0)
+-  return decoded?.[0]
++  let key: Uint8Array | undefined
++  let nonce: Uint8Array | undefined
++  try {
++    key = await welcomeKey(welcomeSecret, cs)
++    nonce = await welcomeNonce(welcomeSecret, cs)
++    const decrypted = await cs.hpke.decryptAead(key, nonce, undefined, w.encryptedGroupInfo)
++    return decodeExact(decodeGroupInfo, decrypted)
++  } finally {
++    zeroOutUint8Array(welcomeSecret)
++    if (key !== undefined) zeroOutUint8Array(key)
++    if (nonce !== undefined) zeroOutUint8Array(nonce)
++  }
+ }
+
+-export function encryptGroupSecrets(
++export async function encryptGroupSecrets(
+   initKey: PublicKey,
+   encryptedGroupInfo: Uint8Array,
+   groupSecrets: GroupSecrets,
+   hpke: Hpke,
+ ) {
+-  return encryptWithLabel(initKey, "Welcome", encryptedGroupInfo, encode(groupSecretsEncoder)(groupSecrets), hpke)
++  const plaintext = encode(groupSecretsEncoder)(groupSecrets)
++  try {
++    return await encryptWithLabel(initKey, "Welcome", encryptedGroupInfo, plaintext, hpke)
++  } finally {
++    zeroOutUint8Array(plaintext)
++  }
+ }
+
+ export async function decryptGroupSecrets(
+@@ -108,5 +124,11 @@ export async function decryptGroupSecrets(
+     secret.encryptedGroupSecrets.ciphertext,
+     hpke,
+   )
+-  return decodeGroupSecrets(decrypted, 0)?.[0]
++  let decoded: GroupSecrets | undefined
++  try {
++    decoded = decodeExact(decodeGroupSecrets, decrypted)
++    return decoded
++  } finally {
++    if (decoded === undefined) zeroOutUint8Array(decrypted)
++  }
+ }

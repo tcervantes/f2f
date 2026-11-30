@@ -1,0 +1,653 @@
+diff --git a/src/clientState.ts b/src/clientState.ts
+index c494aeb..704f551 100644
+--- a/src/clientState.ts
++++ b/src/clientState.ts
+@@ -1,6 +1,7 @@
+ import { AuthenticatedContent, makeProposalRef } from "./authenticatedContent.js"
+ import { CiphersuiteImpl } from "./crypto/ciphersuite.js"
+ import { Hash } from "./crypto/hash.js"
++import { PrivateKey } from "./crypto/hpke.js"
+ import { Extension, extensionsEqual, extensionsSupportedByCapabilities } from "./extension.js"
+ import { createConfirmationTag, FramedContentCommit } from "./framedContent.js"
+ import { decodeGroupContext, GroupContext, groupContextEncoder } from "./groupContext.js"
+@@ -860,11 +861,12 @@ export async function applyProposals(
+
+     const externalKeyPair = await cs.hpke.deriveKeyPair(state.keySchedule.externalSecret)
+
+-    const externalInitSecret = await importSecret(
+-      await cs.hpke.exportPrivateKey(externalKeyPair.privateKey),
+-      initProposal.proposal.externalInit.kemOutput,
+-      cs,
+-    )
++    let externalInitSecret: Uint8Array
++    try {
++      externalInitSecret = await importSecret(externalKeyPair.privateKey, initProposal.proposal.externalInit.kemOutput, cs)
++    } finally {
++      cs.hpke.destroyPrivateKey?.(externalKeyPair.privateKey)
++    }
+
+     return {
+       needsUpdatePath: true,
+@@ -956,6 +958,15 @@ export async function joinGroupWithExtensions(
+ ): Promise<[ClientState, Extension[], number]> {
+   const keyPackageRef = await makeKeyPackageRef(keyPackage, cs.hash)
+-  const privKey = await cs.hpke.importPrivateKey(privateKeys.initPrivateKey)
+-  const groupSecrets = await decryptGroupSecrets(privKey, keyPackageRef, welcome, cs.hpke)
+-
++  // ML-KEM can retain the supplied backing buffer in the imported key.
++  const initPrivateKey = new Uint8Array(privateKeys.initPrivateKey)
++  let privKey: PrivateKey | undefined
++  let groupSecrets: Awaited<ReturnType<typeof decryptGroupSecrets>>
++  try {
++    privKey = await cs.hpke.importPrivateKey(initPrivateKey)
++    groupSecrets = await decryptGroupSecrets(privKey, keyPackageRef, welcome, cs.hpke)
++  } finally {
++    zeroOutUint8Array(initPrivateKey)
++    if (privKey !== undefined) cs.hpke.destroyPrivateKey?.(privKey)
++  }
++
+   if (groupSecrets === undefined) throw new CodecError("Could not decode group secrets")
+@@ -1196,9 +1207,9 @@ export async function exportSecret(
+   )
+ }
+
+-async function importSecret(privateKey: Uint8Array, kemOutput: Uint8Array, cs: CiphersuiteImpl): Promise<Uint8Array> {
++function importSecret(privateKey: PrivateKey, kemOutput: Uint8Array, cs: CiphersuiteImpl): Promise<Uint8Array> {
+   return cs.hpke.importSecret(
+-    await cs.hpke.importPrivateKey(privateKey),
++    privateKey,
+     new TextEncoder().encode("MLS 1.0 external init secret"),
+     kemOutput,
+     cs.kdf.size,
+diff --git a/src/createCommit.ts b/src/createCommit.ts
+index 67d29b3..c56ddb5 100644
+--- a/src/createCommit.ts
++++ b/src/createCommit.ts
+@@ -146,6 +146,7 @@ export async function createCommit(context: MLSContext, options?: CreateCommitOp
+         )
+       : [res.tree, undefined, [] as PathSecret[], undefined]
+     pathSecrets = derivedPathSecrets
++    nextLeafPrivateKey = newPrivateKey
+
+     const updatedExtensions =
+       res.additionalResult.kind === "memberCommit" && res.additionalResult.extensions.length > 0
+@@ -154,7 +155,6 @@ export async function createCommit(context: MLSContext, options?: CreateCommitOp
+
+     const groupContextWithExtensions = { ...state.groupContext, extensions: updatedExtensions }
+
+-    if (newPrivateKey !== undefined) nextLeafPrivateKey = await cipherSuite.hpke.exportPrivateKey(newPrivateKey)
+     nextParentKeyPath = await toPrivateKeyPath(pathToPathSecrets(pathSecrets), state.privatePath.leafIndex, cipherSuite)
+     const privateKeys = mergePrivateKeyPaths(
+       nextLeafPrivateKey === undefined ? state.privatePath : updateLeafKey(state.privatePath, nextLeafPrivateKey),
+@@ -386,8 +386,7 @@ export async function createGroupInfoWithExternalPub(
+   extensions: Extension[],
+   cs: CiphersuiteImpl,
+ ): Promise<GroupInfo> {
+-  const externalKeyPair = await cs.hpke.deriveKeyPair(state.keySchedule.externalSecret)
+-  const externalPub = await cs.hpke.exportPublicKey(externalKeyPair.publicKey)
++  const externalPub = await deriveExternalPublicKey(state, cs)
+
+   const gi = await createGroupInfo(
+     state.groupContext,
+@@ -408,8 +407,7 @@ export async function createGroupInfoWithExternalPubAndRatchetTree(
+ ): Promise<GroupInfo> {
+   const encodedTree = encode(ratchetTreeEncoder)(state.ratchetTree)
+
+-  const externalKeyPair = await cs.hpke.deriveKeyPair(state.keySchedule.externalSecret)
+-  const externalPub = await cs.hpke.exportPublicKey(externalKeyPair.publicKey)
++  const externalPub = await deriveExternalPublicKey(state, cs)
+
+   const gi = await createGroupInfo(
+     state.groupContext,
+@@ -426,6 +424,15 @@ export async function createGroupInfoWithExternalPubAndRatchetTree(
+   return gi
+ }
+
++async function deriveExternalPublicKey(state: ClientState, cs: CiphersuiteImpl): Promise<Uint8Array> {
++  const { privateKey, publicKey } = await cs.hpke.deriveKeyPair(state.keySchedule.externalSecret)
++  try {
++    return await cs.hpke.exportPublicKey(publicKey)
++  } finally {
++    cs.hpke.destroyPrivateKey?.(privateKey)
++  }
++}
++
+ async function protectCommit(
+   publicMessage: boolean,
+   state: ClientState,
+@@ -525,8 +532,6 @@ export async function joinGroupExternal(
+   )
+   if (!allExtensionsSupported) throw new UsageError("client does not support every extension in the GroupContext")
+
+-  const { enc, secret: initSecret } = await exportSecret(externalPub.extensionData, cs)
+-
+   const ratchetTree = ratchetTreeFromExtension(groupInfo) ?? tree
+
+   if (ratchetTree === undefined) throw new UsageError("No RatchetTree passed and no ratchet_tree extension")
+@@ -579,89 +584,112 @@ export async function joinGroupExternal(
+     cs,
+   )
+
+-  const privateKeyPath = updateLeafKey(
+-    await toPrivateKeyPath(pathToPathSecrets(pathSecrets), nodeToLeafIndex(newLeafNodeIndex), cs),
+-    await cs.hpke.exportPrivateKey(newPrivateKey),
+-  )
+-
+-  const lastPathSecret = pathSecrets.at(-1)
++  let initSecret: Uint8Array | undefined
++  let commitSecret: Uint8Array | undefined
++  let privateKeyPath: PrivateKeyPath | undefined
++  let epochSecrets: EpochSecrets | undefined
++  let transferred = false
++  try {
++    const { enc, secret } = await exportSecret(externalPub.extensionData, cs)
++    initSecret = secret
++    privateKeyPath = updateLeafKey(
++      await toPrivateKeyPath(pathToPathSecrets(pathSecrets), nodeToLeafIndex(newLeafNodeIndex), cs),
++      newPrivateKey,
++    )
+
+-  const commitSecret =
+-    lastPathSecret === undefined
+-      ? new Uint8Array(cs.kdf.size)
+-      : await getCommitSecret(newTree, toNodeIndex(lastPathSecret.nodeIndex), lastPathSecret.secret, cs.kdf)
++    const lastPathSecret = pathSecrets.at(-1)
+
+-  const externalInitProposal: ProposalExternalInit = {
+-    proposalType: "external_init",
+-    externalInit: { kemOutput: enc },
+-  }
+-  const proposals: Proposal[] =
+-    formerLeafIndex !== undefined
+-      ? [{ proposalType: "remove", remove: { removed: formerLeafIndex } }, externalInitProposal]
+-      : [externalInitProposal]
++    commitSecret =
++      lastPathSecret === undefined
++        ? new Uint8Array(cs.kdf.size)
++        : await getCommitSecret(newTree, toNodeIndex(lastPathSecret.nodeIndex), lastPathSecret.secret, cs.kdf)
+
+-  const pskSecret = new Uint8Array(cs.kdf.size)
++    const externalInitProposal: ProposalExternalInit = {
++      proposalType: "external_init",
++      externalInit: { kemOutput: enc },
++    }
++    const proposals: Proposal[] =
++      formerLeafIndex !== undefined
++        ? [{ proposalType: "remove", remove: { removed: formerLeafIndex } }, externalInitProposal]
++        : [externalInitProposal]
+
+-  const { signature, framedContent } = await createContentCommitSignature(
+-    groupInfo.groupContext,
+-    "mls_public_message",
+-    { proposals: proposals.map((p) => ({ proposalOrRefType: "proposal", proposal: p })), path: updatePath },
+-    {
+-      senderType: "new_member_commit",
+-    },
+-    authenticatedData,
+-    privateKeys.signaturePrivateKey,
+-    cs.signature,
+-  )
++    const pskSecret = new Uint8Array(cs.kdf.size)
+
+-  const treeHash = await treeHashRoot(newTree, cs.hash)
++    const { signature, framedContent } = await createContentCommitSignature(
++      groupInfo.groupContext,
++      "mls_public_message",
++      { proposals: proposals.map((p) => ({ proposalOrRefType: "proposal", proposal: p })), path: updatePath },
++      {
++        senderType: "new_member_commit",
++      },
++      authenticatedData,
++      privateKeys.signaturePrivateKey,
++      cs.signature,
++    )
+
+-  const groupContext = await nextEpochContext(
+-    groupInfo.groupContext,
+-    "mls_public_message",
+-    framedContent,
+-    signature,
+-    treeHash,
+-    groupInfo.confirmationTag,
+-    cs.hash,
+-  )
++    const treeHash = await treeHashRoot(newTree, cs.hash)
+
+-  const epochSecrets = await initializeEpoch(initSecret, commitSecret, groupContext, pskSecret, cs.kdf)
++    const groupContext = await nextEpochContext(
++      groupInfo.groupContext,
++      "mls_public_message",
++      framedContent,
++      signature,
++      treeHash,
++      groupInfo.confirmationTag,
++      cs.hash,
++    )
+
+-  const confirmationTag = await createConfirmationTag(
+-    epochSecrets.keySchedule.confirmationKey,
+-    groupContext.confirmedTranscriptHash,
+-    cs.hash,
+-  )
++    epochSecrets = await initializeEpoch(initSecret, commitSecret, groupContext, pskSecret, cs.kdf)
+
+-  const state: ClientState = {
+-    ratchetTree: newTree,
+-    groupContext: groupContext,
+-    secretTree: await createSecretTree(leafWidth(newTree.length), epochSecrets.encryptionSecret, cs.kdf),
+-    privatePath: privateKeyPath,
+-    confirmationTag,
+-    historicalReceiverData: new Map(),
+-    signaturePrivateKey: privateKeys.signaturePrivateKey,
+-    keySchedule: epochSecrets.keySchedule,
+-    unappliedProposals: {},
+-    groupActiveState: { kind: "active" },
+-    clientConfig,
+-  }
++    const confirmationTag = await createConfirmationTag(
++      epochSecrets.keySchedule.confirmationKey,
++      groupContext.confirmedTranscriptHash,
++      cs.hash,
++    )
+
+-  const authenticatedContent: AuthenticatedContentCommit = {
+-    content: framedContent,
+-    auth: { signature, confirmationTag, contentType: "commit" },
+-    wireformat: "mls_public_message",
+-  }
++    const authenticatedContent: AuthenticatedContentCommit = {
++      content: framedContent,
++      auth: { signature, confirmationTag, contentType: "commit" },
++      wireformat: "mls_public_message",
++    }
+
+-  const msg = await protectPublicMessage(epochSecrets.keySchedule.membershipKey, groupContext, authenticatedContent, cs)
++    const msg = await protectPublicMessage(epochSecrets.keySchedule.membershipKey, groupContext, authenticatedContent, cs)
+
+-  zeroOutUint8Array(commitSecret)
+-  zeroOutUint8Array(initSecret)
+-  zeroOutUint8Array(epochSecrets.encryptionSecret)
+-  zeroOutUint8Array(epochSecrets.joinerSecret)
++    const state: ClientState = {
++      ratchetTree: newTree,
++      groupContext: groupContext,
++      secretTree: await createSecretTree(leafWidth(newTree.length), epochSecrets.encryptionSecret, cs.kdf),
++      privatePath: privateKeyPath,
++      confirmationTag,
++      historicalReceiverData: new Map(),
++      signaturePrivateKey: privateKeys.signaturePrivateKey,
++      keySchedule: epochSecrets.keySchedule,
++      unappliedProposals: {},
++      groupActiveState: { kind: "active" },
++      clientConfig,
++    }
+
+-  return { publicMessage: msg, newState: state }
++    transferred = true
++    return { publicMessage: msg, newState: state }
++  } finally {
++    for (const { secret } of pathSecrets) secret.fill(0)
++    initSecret?.fill(0)
++    commitSecret?.fill(0)
++    if (epochSecrets !== undefined) {
++      epochSecrets.welcomeSecret.fill(0)
++      epochSecrets.encryptionSecret.fill(0)
++      epochSecrets.joinerSecret.fill(0)
++    }
++    if (!transferred) {
++      newPrivateKey.fill(0)
++      if (privateKeyPath !== undefined) {
++        for (const key of Object.values(privateKeyPath.privateKeys)) key.fill(0)
++      }
++      if (epochSecrets !== undefined) {
++        for (const key of Object.values(epochSecrets.keySchedule)) key.fill(0)
++      }
++    }
++  }
+ }
+ export function filterNewLeaves(resolution: NodeIndex[], excludeNodes: NodeIndex[]): NodeIndex[] {
+   const set = new Set(excludeNodes)
+diff --git a/src/crypto/hpke.ts b/src/crypto/hpke.ts
+index 5f78064..b0f83a6 100644
+--- a/src/crypto/hpke.ts
++++ b/src/crypto/hpke.ts
+@@ -74,7 +74,10 @@ export interface Hpke {
+   importPrivateKey(k: Uint8Array): Promise<PrivateKey>
+   importPublicKey(k: Uint8Array): Promise<PublicKey>
+   exportPublicKey(k: PublicKey): Promise<Uint8Array>
++  /** Return independent bytes that remain usable after the source key is destroyed. */
+   exportPrivateKey(k: PrivateKey): Promise<Uint8Array>
++  /** Erase an owned private key when no longer needed. */
++  destroyPrivateKey?(k: PrivateKey): void
+   encryptAead(
+     key: Uint8Array,
+     nonce: Uint8Array,
+diff --git a/src/crypto/implementation/hpke.ts b/src/crypto/implementation/hpke.ts
+index 64237bc..59e2067 100644
+--- a/src/crypto/implementation/hpke.ts
++++ b/src/crypto/implementation/hpke.ts
+@@ -1,4 +1,5 @@
+ import { CipherSuite } from "@hpke/core"
++import { XCryptoKey } from "@hpke/common"
+ import { Aead } from "../../crypto/aead.js"
+ import { HpkeAlgorithm, Hpke, PrivateKey, PublicKey } from "../../crypto/hpke.js"
+ import { concatUint8Arrays, bytesToArrayBuffer } from "../../util/byteArray.js"
+@@ -68,7 +69,12 @@ export async function makeGenericHpke(hpkealg: HpkeAlgorithm, aead: Aead, cs: Ci
+       return new Uint8Array(await cs.kem.serializePublicKey(k))
+     },
+     async exportPrivateKey(k) {
+-      return new Uint8Array(await cs.kem.serializePrivateKey(k))
++      const serialized = new Uint8Array(await cs.kem.serializePrivateKey(k))
++      // The ML-KEM serializer can expose the key's own backing buffer.
++      return k instanceof XCryptoKey && serialized.buffer === k.key.buffer ? serialized.slice() : serialized
++    },
++    destroyPrivateKey(k) {
++      if (k instanceof XCryptoKey) k.key.fill(0)
+     },
+     async encryptAead(key, nonce, aad, plaintext) {
+       return aead.encrypt(key, nonce, aad ? aad : new Uint8Array(), plaintext)
+diff --git a/src/crypto/signature.ts b/src/crypto/signature.ts
+index b067bf5..0e2f507 100644
+--- a/src/crypto/signature.ts
++++ b/src/crypto/signature.ts
+@@ -11,19 +11,20 @@ export interface Signature {
+ /** @public */
+ export type SignatureAlgorithm = "Ed25519" | "Ed448" | "P256" | "P384" | "P521" | "ML-DSA-65" | "ML-DSA-87"
+
++const encodeSignContent = encode(composeBufferEncoders([varLenDataEncoder, varLenDataEncoder]))
++
+ export async function signWithLabel(
+   signKey: Uint8Array,
+   label: string,
+   content: Uint8Array,
+   s: Signature,
+ ): Promise<Uint8Array> {
+-  return s.sign(
+-    signKey,
+-    encode(composeBufferEncoders([varLenDataEncoder, varLenDataEncoder]))([
+-      new TextEncoder().encode(`MLS 1.0 ${label}`),
+-      content,
+-    ]),
+-  )
++  const labeled = encodeSignContent([new TextEncoder().encode(`MLS 1.0 ${label}`), content])
++  try {
++    return await s.sign(signKey, labeled)
++  } finally {
++    labeled.fill(0)
++  }
+ }
+
+ export async function verifyWithLabel(
+@@ -33,12 +34,10 @@ export async function verifyWithLabel(
+   signature: Uint8Array,
+   s: Signature,
+ ): Promise<boolean> {
+-  return s.verify(
+-    publicKey,
+-    encode(composeBufferEncoders([varLenDataEncoder, varLenDataEncoder]))([
+-      new TextEncoder().encode(`MLS 1.0 ${label}`),
+-      content,
+-    ]),
+-    signature,
+-  )
++  const labeled = encodeSignContent([new TextEncoder().encode(`MLS 1.0 ${label}`), content])
++  try {
++    return await s.verify(publicKey, labeled, signature)
++  } finally {
++    labeled.fill(0)
++  }
+ }
+diff --git a/src/framedContent.ts b/src/framedContent.ts
+index 1c479c6..8ffc7ce 100644
+--- a/src/framedContent.ts
++++ b/src/framedContent.ts
+@@ -263,17 +263,21 @@ export async function verifyFramedContentSignature(
+   context: GroupContext,
+   s: Signature,
+ ): Promise<boolean> {
+-  return verifyWithLabel(
+-    signKey,
+-    "FramedContentTBS",
+-    encode(framedContentTBSEncoder)(toTbs(content, wireformat, context)),
+-    auth.signature,
+-    s,
+-  )
++  const encoded = encode(framedContentTBSEncoder)(toTbs(content, wireformat, context))
++  try {
++    return await verifyWithLabel(signKey, "FramedContentTBS", encoded, auth.signature, s)
++  } finally {
++    encoded.fill(0)
++  }
+ }
+
+-export function signFramedContentTBS(signKey: Uint8Array, tbs: FramedContentTBS, s: Signature): Promise<Uint8Array> {
+-  return signWithLabel(signKey, "FramedContentTBS", encode(framedContentTBSEncoder)(tbs), s)
++export async function signFramedContentTBS(signKey: Uint8Array, tbs: FramedContentTBS, s: Signature): Promise<Uint8Array> {
++  const encoded = encode(framedContentTBSEncoder)(tbs)
++  try {
++    return await signWithLabel(signKey, "FramedContentTBS", encoded, s)
++  } finally {
++    encoded.fill(0)
++  }
+ }
+
+ export async function signFramedContentApplicationOrProposal(
+diff --git a/src/keyPackage.ts b/src/keyPackage.ts
+index 16d5eb0..e801b34 100644
+--- a/src/keyPackage.ts
++++ b/src/keyPackage.ts
+@@ -16,6 +16,7 @@ import {
+ import { Capabilities } from "./capabilities.js"
+ import { Lifetime } from "./lifetime.js"
+ import { Credential } from "./credential.js"
++import { PrivateKey } from "./crypto/hpke.js"
+
+ /** @public */
+ export type KeyPackageTBS = {
+@@ -111,33 +112,50 @@ export async function generateKeyPackageWithKey(
+   leafNodeExtensions?: Extension[],
+ ): Promise<{ publicPackage: KeyPackage; privatePackage: PrivateKeyPackage }> {
+   const initKeys = await cs.hpke.generateKeyPair()
+-  const hpkeKeys = await cs.hpke.generateKeyPair()
+-
+-  const privatePackage = {
+-    initPrivateKey: await cs.hpke.exportPrivateKey(initKeys.privateKey),
+-    hpkePrivateKey: await cs.hpke.exportPrivateKey(hpkeKeys.privateKey),
+-    signaturePrivateKey: signatureKeyPair.signKey,
+-  }
+-
+-  const leafNodeTbs: LeafNodeTBSKeyPackage = {
+-    leafNodeSource: "key_package",
+-    hpkePublicKey: await cs.hpke.exportPublicKey(hpkeKeys.publicKey),
+-    signaturePublicKey: signatureKeyPair.publicKey,
+-    extensions: leafNodeExtensions ?? [],
+-    credential,
+-    capabilities,
+-    lifetime,
+-  }
+-
+-  const tbs: KeyPackageTBS = {
+-    version: "mls10",
+-    cipherSuite: cs.name,
+-    initKey: await cs.hpke.exportPublicKey(initKeys.publicKey),
+-    leafNode: await signLeafNodeKeyPackage(leafNodeTbs, signatureKeyPair.signKey, cs.signature),
+-    extensions,
++  let hpkePrivateKey: PrivateKey | undefined
++  let initBytes: Uint8Array | undefined
++  let hpkeBytes: Uint8Array | undefined
++  try {
++    const hpkeKeys = await cs.hpke.generateKeyPair()
++    hpkePrivateKey = hpkeKeys.privateKey
++    initBytes = await cs.hpke.exportPrivateKey(initKeys.privateKey)
++    hpkeBytes = await cs.hpke.exportPrivateKey(hpkePrivateKey)
++
++    const leafNodeTbs: LeafNodeTBSKeyPackage = {
++      leafNodeSource: "key_package",
++      hpkePublicKey: await cs.hpke.exportPublicKey(hpkeKeys.publicKey),
++      signaturePublicKey: signatureKeyPair.publicKey,
++      extensions: leafNodeExtensions ?? [],
++      credential,
++      capabilities,
++      lifetime,
++    }
++
++    const tbs: KeyPackageTBS = {
++      version: "mls10",
++      cipherSuite: cs.name,
++      initKey: await cs.hpke.exportPublicKey(initKeys.publicKey),
++      leafNode: await signLeafNodeKeyPackage(leafNodeTbs, signatureKeyPair.signKey, cs.signature),
++      extensions,
++    }
++
++    const publicPackage = await signKeyPackage(tbs, signatureKeyPair.signKey, cs.signature)
++    return {
++      publicPackage,
++      privatePackage: {
++        initPrivateKey: initBytes,
++        hpkePrivateKey: hpkeBytes,
++        signaturePrivateKey: signatureKeyPair.signKey,
++      },
++    }
++  } catch (error) {
++    initBytes?.fill(0)
++    hpkeBytes?.fill(0)
++    throw error
++  } finally {
++    cs.hpke.destroyPrivateKey?.(initKeys.privateKey)
++    if (hpkePrivateKey !== undefined) cs.hpke.destroyPrivateKey?.(hpkePrivateKey)
+   }
+-
+-  return { publicPackage: await signKeyPackage(tbs, signatureKeyPair.signKey, cs.signature), privatePackage }
+ }
+
+ /** @public */
+@@ -150,5 +168,10 @@ export async function generateKeyPackage(
+   leafNodeExtensions?: Extension[],
+ ): Promise<{ publicPackage: KeyPackage; privatePackage: PrivateKeyPackage }> {
+   const sigKeys = await cs.signature.keygen()
+-  return generateKeyPackageWithKey(credential, capabilities, lifetime, extensions, sigKeys, cs, leafNodeExtensions)
++  try {
++    return await generateKeyPackageWithKey(credential, capabilities, lifetime, extensions, sigKeys, cs, leafNodeExtensions)
++  } catch (error) {
++    sigKeys.signKey.fill(0)
++    throw error
++  }
+ }
+diff --git a/src/messageProtection.ts b/src/messageProtection.ts
+index 5b7f7f1..e77a0b9 100644
+--- a/src/messageProtection.ts
++++ b/src/messageProtection.ts
+@@ -234,6 +234,7 @@ export async function unprotectPrivateMessage(
+   config: KeyRetentionConfig,
+   cs: CiphersuiteImpl,
+   overrideSignatureKey?: Uint8Array,
++  expectedLeafIndex?: number,
+ ): Promise<UnprotectResult> {
+   const senderData = await decryptSenderData(msg, senderDataSecret, cs)
+
+@@ -247,6 +248,8 @@ export async function unprotectPrivateMessage(
+   }
+   try {
+     validateSenderData(senderData, ratchetTree)
++    if (expectedLeafIndex !== undefined && senderData.leafIndex !== expectedLeafIndex)
++      throw new ValidationError("The group sender did not match the verified member.")
+     pending = await ratchetToGeneration(secretTree, senderData, msg.contentType, config, cs)
+     const { key, nonce, newTree, consumed } = pending
+     const aad: PrivateContentAAD = {
+diff --git a/src/privateKeyPath.ts b/src/privateKeyPath.ts
+index 78c90bc..7daa571 100644
+--- a/src/privateKeyPath.ts
++++ b/src/privateKeyPath.ts
+@@ -50,16 +50,20 @@ export async function toPrivateKeyPath(
+     for (const [nodeIndex, pathSecret] of Object.entries(pathSecrets)) {
+       const { privateKey, publicKey } = await deriveNodeKeyPair(pathSecret, cs)
+
+-      if (welcomeTree !== undefined) {
+-        const node = welcomeTree[Number(nodeIndex)]
+-        if (
+-          node?.nodeType !== "parent" ||
+-          !constantTimeEqual(await cs.hpke.exportPublicKey(publicKey), node.parent.hpkePublicKey)
+-        ) {
+-          throw new CryptoVerificationError("Welcome path key does not match the ratchet tree")
++      try {
++        if (welcomeTree !== undefined) {
++          const node = welcomeTree[Number(nodeIndex)]
++          if (
++            node?.nodeType !== "parent" ||
++            !constantTimeEqual(await cs.hpke.exportPublicKey(publicKey), node.parent.hpkePublicKey)
++          ) {
++            throw new CryptoVerificationError("Welcome path key does not match the ratchet tree")
++          }
+         }
++        privateKeys[Number(nodeIndex)] = await cs.hpke.exportPrivateKey(privateKey)
++      } finally {
++        cs.hpke.destroyPrivateKey?.(privateKey)
+       }
+-      privateKeys[Number(nodeIndex)] = await cs.hpke.exportPrivateKey(privateKey)
+     }
+     return { leafIndex, privateKeys }
+   } catch (error) {
+diff --git a/src/updatePath.ts b/src/updatePath.ts
+index 5c29bdb..8c6cb37 100644
+--- a/src/updatePath.ts
++++ b/src/updatePath.ts
+@@ -78,15 +78,17 @@ export async function createUpdatePath(
+   signaturePrivateKey: Uint8Array,
+   cs: CiphersuiteImpl,
+   excludeNodes: NodeIndex[] = [],
+-): Promise<[RatchetTree, UpdatePath, PathSecret[], PrivateKey]> {
++): Promise<[RatchetTree, UpdatePath, PathSecret[], Uint8Array]> {
+   const originalLeafNode = originalTree[leafToNodeIndex(senderLeafIndex)]
+   if (originalLeafNode === undefined || originalLeafNode.nodeType === "parent")
+     throw new InternalError("Expected non-blank leaf node")
+
+   const leafPathSecret = cs.rng.randomBytes(cs.kdf.size)
+   const pathSecrets: PathSecret[] = []
++  let leafPrivateKey: PrivateKey | undefined
+   try {
+     const leafKeypair = await deriveNodeKeyPair(leafPathSecret, cs)
++    leafPrivateKey = leafKeypair.privateKey
+     const fdp = filteredDirectPathAndCopathResolution(senderLeafIndex, originalTree)
+     const copy = originalTree.slice()
+     blankStructuralDirectPath(copy, senderLeafIndex)
+@@ -129,11 +131,12 @@ export async function createUpdatePath(
+       updatePathNodes.push(await encryptSecretForPath(originalTree, treeWithHashes, updatedGroupContext, cs, pathSecret))
+     }
+     const updatePath: UpdatePath = { leafNode: updatedLeafNode, nodes: updatePathNodes }
+-    return [treeWithHashes, updatePath, pathSecrets, leafKeypair.privateKey]
++    return [treeWithHashes, updatePath, pathSecrets, await cs.hpke.exportPrivateKey(leafPrivateKey)]
+   } catch (error) {
+     for (const { secret } of pathSecrets) zeroOutUint8Array(secret)
+     throw error
+   } finally {
++    if (leafPrivateKey !== undefined) cs.hpke.destroyPrivateKey?.(leafPrivateKey)
+     zeroOutUint8Array(leafPathSecret)
+   }
+ }
+@@ -193,14 +196,18 @@ async function applyInitialTreeUpdate(
+     pathSecrets.push({ nodeIndex, secret, sendTo })
+     previous = secret
+
+-    const { publicKey } = await deriveNodeKeyPair(secret, cs)
+-    tree[nodeIndex] = {
+-      nodeType: "parent",
+-      parent: {
+-        hpkePublicKey: await cs.hpke.exportPublicKey(publicKey),
+-        parentHash: new Uint8Array(),
+-        unmergedLeaves: [],
+-      },
++    const { privateKey, publicKey } = await deriveNodeKeyPair(secret, cs)
++    try {
++      tree[nodeIndex] = {
++        nodeType: "parent",
++        parent: {
++          hpkePublicKey: await cs.hpke.exportPublicKey(publicKey),
++          parentHash: new Uint8Array(),
++          unmergedLeaves: [],
++        },
++      }
++    } finally {
++      cs.hpke.destroyPrivateKey?.(privateKey)
+     }
+   }
+ }

@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Face-to-Face Text</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --background: #f5f5ec;
+      --surface: #fffef9;
+      --text: #1e2921;
+      --muted: #48594d;
+      --line: #818b82;
+      --accent: #214b3c;
+      --button-text: #fff;
+      --focus: #a3361d;
+      --draft: #e9f0e9;
+      --peer-accent: #59487d;
+      font-family: system-ui, sans-serif;
+      font-size: 112.5%;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #18221c;
+        --surface: #202e26;
+        --text: #f3f6e9;
+        --muted: #c2d4c5;
+        --line: #98ac9e;
+        --accent: #b4e1c7;
+        --button-text: #14271c;
+        --focus: #ffbc89;
+        --draft: #2d4034;
+        --peer-accent: #dbcbfc;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; color: var(--text); background: var(--background); line-height: 1.5; }
+    header, main { width: min(68rem, 100%); margin: auto; padding-inline: clamp(.8rem, 4vw, 3rem); }
+    header { padding-block: 1.25rem .5rem; }
+    main { padding-block-end: 1.5rem; }
+    h1, h2, h3 { line-height: 1.15; margin: 0 0 .65rem; }
+    h1 { font-size: clamp(1.75rem, 5vw, 2.75rem); letter-spacing: -.035em; }
+    h2 { font-size: 1.35rem; }
+    h3 { font-size: 1.1rem; }
+    p { margin: 0 0 .85rem; }
+    button, input, select, textarea { font: inherit; }
+    button {
+      min-height: 2.6rem;
+      border-radius: .45rem;
+      border: 1px solid var(--accent);
+      padding: .35rem .8rem;
+      font-weight: 650;
+      background: var(--accent);
+      color: var(--button-text);
+      cursor: pointer;
+    }
+    button.secondary { background: var(--surface); color: var(--accent); }
+    button:disabled { opacity: .55; cursor: default; }
+    :focus-visible { outline: .16rem solid var(--focus); outline-offset: .16rem; }
+    label { display: block; font-weight: 700; margin-bottom: .35rem; }
+    input, textarea {
+      inline-size: 100%;
+      border: 1px solid var(--line);
+      border-radius: .4rem;
+      background: var(--surface);
+      color: var(--text);
+      padding: .55rem .7rem;
+    }
+    textarea { resize: vertical; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1rem; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; padding: 1rem; min-width: 0; }
+    .muted { color: var(--muted); }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+    .actions > p { margin: 0; }
+    .status { color: var(--muted); font-weight: 600; }
+    .status:empty { margin: 0; }
+    .pair-code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
+    .word-code { font-size: clamp(1.2rem, 4vw, 1.75rem); font-weight: 700; }
+    #word-status:empty { margin: 0; }
+    .pair-details { margin-block: .85rem 1rem; }
+    canvas { display: block; max-inline-size: min(100%, 16rem); block-size: auto; background: #fff; }
+    #participant-name { max-inline-size: 24rem; }
+    #participant-name-help { margin-block: .3rem .8rem; }
+    #host-card[hidden] + .card { grid-column: 1 / -1; }
+    :root { --conversation-text-size: 26px; }
+    .text, #compose, #group-compose { font-size: var(--conversation-text-size); line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .text-size-control { display: flex; align-items: center; gap: .35rem; }
+    .text-size-control output { min-inline-size: 5ch; font-variant-numeric: tabular-nums; }
+    .text-size-control button[aria-disabled="true"] { opacity: .55; cursor: default; }
+    .layout-control { min-width: 0; margin: 0; }
+    .layout-control select {
+      min-height: 2.6rem;
+      max-inline-size: 100%;
+      border: 1px solid var(--accent);
+      border-radius: .45rem;
+      padding: .35rem .5rem;
+      background: var(--surface);
+      color: var(--accent);
+    }
+    .conversation-panes[data-layout="two-panes"] {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
+      gap: .75rem;
+    }
+    .conversation-panes[data-layout="two-panes"] > .conversation-pane {
+      min-width: 0;
+      padding: .65rem;
+      border: 1px solid var(--line);
+      border-radius: .75rem;
+    }
+    .pane-heading { overflow-wrap: anywhere; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .message { margin: 0; padding: .4rem 0; }
+    .message + .message { border-top: 1px solid var(--line); }
+    .speaker { color: var(--accent); }
+    .peer-speaker { color: var(--peer-accent); }
+    .receipt { display: block; color: var(--muted); font-size: .9rem; }
+    .history { margin: 0; padding: 0; list-style: none; }
+    .history-wrap {
+      min-block-size: 5rem;
+      max-block-size: clamp(8rem, 42dvh, 28rem);
+      overflow: auto;
+      overflow-wrap: anywhere;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: .65rem;
+      padding: .2rem .7rem;
+    }
+    .draft { min-height: 2.7em; max-block-size: 9rem; overflow: auto; margin-block: .35rem; padding: .45rem .65rem; background: var(--draft); border: 1px dashed var(--accent); border-radius: .45rem; }
+    .toolbar { display: flex; gap: .55rem 1rem; flex-wrap: wrap; justify-content: space-between; align-items: center; margin-bottom: .6rem; }
+    .toolbar h2 { margin: 0; overflow-wrap: anywhere; }
+    .toolbar button { padding-inline: .65rem; }
+    .conversation-section { margin-top: .65rem; }
+    .conversation-section h3 { margin-bottom: .35rem; }
+    #compose, #group-compose { display: block; min-block-size: 4rem; max-block-size: 40dvh; }
+    #compose-help { margin-block: .35rem; }
+    #history-limit { margin: .35rem 0; }
+    #transcript-status:empty, #compose-error:empty { margin: 0; }
+    #room-time-status:empty { margin: 0; }
+    .room-notice:has(#extend-room:not([hidden])) {
+      background: var(--surface);
+      border-inline-start: .25rem solid var(--accent);
+      padding: .45rem .75rem;
+      margin-block: .6rem;
+    }
+    .room-notice p:not(:empty) { margin: 0 0 .4rem; }
+    @media (min-height: 36rem) {
+      .room-notice:has(#extend-room:not([hidden])) {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+      }
+      html:has(#extend-room:not([hidden])) { scroll-padding-block-start: 8rem; }
+    }
+    #end-dialog { color: var(--text); max-inline-size: min(29rem, calc(100% - 2rem)); }
+    #end-dialog::backdrop { background: rgb(0 0 0 / .5); }
+    #group-roster { margin-block-start: .3rem; overflow-wrap: anywhere; }
+    #group-content > section { margin-block: .85rem; }
+    .privacy { max-inline-size: 58ch; margin-block: 1rem; }
+    .policy-links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+    .notice a, .policy-links a { color: var(--accent); }
+    details { margin-block: .7rem; }
+    summary { cursor: pointer; }
+    #compose-error:not(:empty) { margin: .3rem 0; }
+    @media (max-width: 41rem) {
+      header { padding-block-start: 1.15rem; }
+      .grid { grid-template-columns: minmax(0,1fr); }
+      .conversation-panes[data-layout="two-panes"] { grid-template-columns: minmax(0, 1fr); }
+
+    }
+    @media (forced-colors: active) {
+      canvas { forced-color-adjust: none; }
+      .draft { border: 1px solid; }
+    }
+  </style>
+</head>
+<body>
+  <header><h1>Face-to-Face Text</h1></header>
+  <main>
+    <p id="connection-status" class="status" role="status" aria-atomic="true"></p>
+    <noscript><p>This app needs JavaScript to pair two devices.</p></noscript>
+    <section id="setup" aria-labelledby="setup-heading" hidden>
+      <h2 id="setup-heading" tabindex="-1">Pair two devices</h2>
+      <p id="live-notice">Others in the conversation can see what you type, even before you finish. They can save a copy that stays with them after you leave. <!-- APP_TRANSCRIPT_NOTICE --></p>
+      <label for="participant-name">Your name or role (optional)</label>
+      <input id="participant-name" type="text" autocomplete="off" maxlength="80" aria-describedby="participant-name-help">
+      <p id="participant-name-help" class="muted">Other participants will see your name or role.</p>
+      <div class="grid">
+        <section id="host-card" class="card">
+          <h3>Start on this device</h3>
+          <p class="muted">Show the invitation to the person with you. They have two minutes to join.</p>
+          <p id="start-notice" class="notice"><!-- APP_START_NOTICE --></p>
+          <button aria-describedby="start-notice" id="start" type="button">Create invitation</button>
+          <details id="start-options">
+            <summary>Pairing options</summary>
+            <p id="start-phrase-help" class="muted">Use a room number and three words when scanning or sharing a link is impractical. Short phrases use classical protection.</p>
+            <button aria-describedby="start-notice start-phrase-help" id="start-phrase" class="secondary" type="button">Create short phrase</button>
+          </details>
+        </section>
+        <section class="card">
+          <h3>Join from this device</h3>
+          <form id="join-form">
+            <div id="manual-join">
+              <label for="join-code">Pairing phrase or code</label>
+              <input id="join-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="160" required aria-describedby="join-help">
+              <p id="join-help" class="muted">Enter the pairing phrase or code. A room number with three words or a 32-character code uses classical protection. A 52-character code uses post-quantum protection.</p>
+            </div>
+            <p id="group-qr-join" hidden>Three-person invitation ready. Enter your name or role, then choose Join as the third person.</p>
+            <p id="qr-join" hidden>Invitation ready. Enter your name or role if you want it shown in the conversation.</p>
+            <p id="join-notice" class="notice"><!-- APP_JOIN_NOTICE --></p>
+            <div class="actions">
+              <button aria-describedby="join-notice" id="join" type="submit">Join conversation</button>
+              <button aria-describedby="join-notice" id="join-group" class="secondary" type="button" hidden>Join as the third person</button>
+              <button id="discard-qr" type="button" class="secondary" hidden>Cancel QR invitation</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </section>
+    <section id="pairing" class="card" aria-labelledby="pairing-heading" hidden>
+      <h2 id="pairing-heading" tabindex="-1">Pairing</h2>
+      <div id="invitation" class="pair-details" hidden>
+        <div role="status" aria-atomic="true">
+          <p id="invitation-protection" class="muted"></p>
+          <p id="pq-invitation-help" hidden>Have the person you want to pair with scan this QR code in person, or give them the full code or link over a trusted private channel. A copied link may stay in your clipboard history or sync to other devices.</p>
+        </div>
+        <div id="word-invitation" hidden>
+          <p>Enter this room number and three words on the other device.</p>
+          <p id="word-code" class="pair-code word-code"></p>
+        </div>
+        <p id="word-status" class="muted" role="status"></p>
+        <p id="word-ready" class="visually-hidden" role="status"></p>
+        <p id="qr-instruction" hidden>Scan the invitation with the camera app on the other device.</p>
+        <canvas id="qr" width="240" height="240" role="img" aria-label="QR invitation for the other device" hidden></canvas>
+        <details id="legacy-invitation">
+          <summary id="pair-code-label">Show original pairing code</summary>
+          <p id="pair-code" class="pair-code"></p>
+        </details>
+        <button id="copy-invitation" class="secondary" type="button" aria-describedby="pq-invitation-help" hidden>Copy invitation link</button>
+        <p id="invitation-copy-status" role="status"></p>
+        <p class="muted">Share this invitation only with the person you want to pair with.</p>
+      </div>
+      <button id="cancel" type="button" class="secondary">Cancel pairing</button>
+    </section>
+    <section id="conversation" aria-labelledby="conversation-heading" hidden>
+      <div class="toolbar">
+        <h2 id="conversation-heading" tabindex="-1" aria-describedby="pair-protection">Conversation</h2>
+        <div class="actions">
+          <div class="text-size-control" role="group" aria-label="Conversation text size">
+            <button id="smaller-text" class="secondary" type="button" aria-label="Smaller text">A−</button>
+            <button id="larger-text" class="secondary" type="button" aria-label="Larger text">A+</button>
+            <output id="text-size-value" aria-label="Text size">26 px</output>
+          </div>
+          <label class="layout-control" for="conversation-layout">Layout
+            <select id="conversation-layout">
+              <option value="combined">Combined</option>
+              <option value="two-panes">Two panes</option>
+            </select>
+          </label>
+          <button id="save" class="secondary" type="button">Save</button>
+          <button id="copy-all" class="secondary" type="button">Copy all</button>
+          <button id="end" class="secondary" type="button" aria-label="End conversation">End</button>
+        </div>
+      </div>
+      <p id="pair-protection" class="muted"></p>
+      <button id="invite-group" class="secondary" type="button" hidden>Invite a third person</button>
+      <p id="transcript-status" role="status"></p>
+      <div class="room-notice">
+        <p id="room-time-status" role="status" aria-atomic="true"></p>
+        <button id="extend-room" type="button" hidden>Extend conversation</button>
+      </div>
+      <details id="route-details" class="muted" hidden>
+        <summary>Connection details</summary>
+        <p id="route-status"></p>
+      </details>
+      <p id="history-limit" class="muted" hidden>Showing recent messages. Save or copy to include the full conversation.</p>
+      <section id="combined-history" aria-labelledby="history-heading">
+        <h3 id="history-heading">Finished messages</h3>
+        <div class="history-wrap" tabindex="0" role="region" aria-labelledby="history-heading">
+          <ol id="message-history" class="history" aria-live="polite" aria-relevant="additions"></ol>
+        </div>
+      </section>
+      <div id="conversation-panes" class="conversation-panes" data-layout="combined">
+        <div class="conversation-pane">
+          <section id="peer-history" aria-labelledby="peer-history-heading" hidden>
+            <h3 id="peer-history-heading" class="pane-heading">Other person's finished messages</h3>
+            <div class="history-wrap" tabindex="0" role="region" aria-labelledby="peer-history-heading">
+              <ol id="peer-message-history" class="history" aria-live="off" aria-relevant="additions"></ol>
+            </div>
+          </section>
+          <section class="conversation-section" aria-labelledby="partner-draft-heading">
+            <h3 id="partner-draft-heading">Other person's live draft</h3>
+            <p id="draft-freshness" class="muted" hidden>Last received draft. Updates are paused.</p>
+            <p id="remote-draft" class="draft text" tabindex="0">No draft</p>
+            <button id="read-draft" type="button" class="secondary">Read current draft</button>
+            <p id="draft-readout" role="status" aria-atomic="true" class="visually-hidden"></p>
+          </section>
+        </div>
+        <div class="conversation-pane">
+          <section id="self-history" aria-labelledby="self-history-heading" hidden>
+            <h3 id="self-history-heading" class="pane-heading">Your finished messages</h3>
+            <div class="history-wrap" tabindex="0" role="region" aria-labelledby="self-history-heading">
+              <ol id="self-message-history" class="history" aria-live="off" aria-relevant="additions"></ol>
+            </div>
+          </section>
+          <form id="compose-form" class="conversation-section">
+            <label for="compose">Your live draft</label>
+            <textarea id="compose" rows="3" autocomplete="off" spellcheck="false" aria-describedby="compose-help compose-error"></textarea>
+            <p id="compose-help" class="muted">Enter finishes a message. Shift+Enter starts a new line.</p>
+            <p id="compose-error" role="status"></p>
+            <button id="finish" type="submit">Finish message</button>
+          </form>
+        </div>
+      </div>
+      <dialog id="end-dialog" class="card" aria-labelledby="end-heading" aria-describedby="end-description">
+        <h2 id="end-heading">End the conversation?</h2>
+        <p id="end-description">Ending clears the conversation. Choose Cancel to go back and save or copy it first.</p>
+        <div class="actions">
+          <button id="keep-conversation" type="button" class="secondary" autofocus>Cancel</button>
+          <button id="confirm-end" type="button">End conversation</button>
+        </div>
+      </dialog>
+    </section>
+    <section id="group" aria-labelledby="group-heading" hidden>
+      <h2 id="group-heading" tabindex="-1" aria-describedby="group-protection">Three-person conversation</h2>
+      <p id="group-audience">In this conversation, both other people can see your live typing and finished messages. Encrypted group traffic passes through the app’s relay.</p>
+      <p id="group-protection" class="muted"></p>
+      <div id="group-invitation" class="card" hidden>
+        <h3>Invitation for the third person</h3>
+        <p>Share only with the person you want to invite. Ask them to choose Join as the third person if they enter the invitation by hand.</p>
+        <p id="group-pq-help" hidden>Have the third person scan the QR code in person or give them the full code over a trusted private channel.</p>
+        <p id="group-words" class="pair-code word-code" role="status"></p>
+        <p id="group-code" class="pair-code"></p>
+        <canvas id="group-qr" width="240" height="240" role="img" aria-label="Three-person QR invitation" hidden></canvas>
+      </div>
+      <h3 id="group-approval-heading" tabindex="-1" aria-describedby="group-protection" hidden>Review the participants</h3>
+      <section id="group-roster-panel" aria-labelledby="group-roster-heading" hidden>
+        <h3 id="group-roster-heading" aria-describedby="group-protection">Participants</h3>
+        <ol id="group-roster"></ol>
+      </section>
+      <div id="group-approval" class="card" hidden>
+        <p id="group-verification"></p>
+        <p>Check who is using each device before approving. Names and roles are shared after all three devices approve and verify the group.</p>
+        <p>Your two-person conversation stays private to the original pair. The group begins with a new, empty conversation.</p>
+        <div class="actions">
+          <button id="group-approve" type="button">Approve this group</button>
+          <button id="group-decline" type="button" class="secondary">Decline</button>
+        </div>
+      </div>
+      <div id="group-content" hidden>
+        <div class="actions">
+          <div class="text-size-control" role="group" aria-label="Group text size">
+            <button id="group-smaller" type="button" class="secondary" aria-label="Smaller group text">A−</button>
+            <button id="group-larger" type="button" class="secondary" aria-label="Larger group text">A+</button>
+            <output id="group-text-size" aria-label="Group text size">26 px</output>
+          </div>
+          <button id="group-save" type="button" class="secondary">Save group transcript</button>
+          <button id="group-copy" type="button" class="secondary">Copy group transcript</button>
+        </div>
+        <p id="group-export-status" role="status"></p>
+        <p id="group-time" role="status"></p>
+        <button id="group-extend" type="button" hidden>Extend group conversation</button>
+        <section aria-labelledby="group-history-heading">
+          <h3 id="group-history-heading">Finished group messages</h3>
+          <p id="group-history-limit" class="muted" hidden>Showing recent group messages. Save or copy for the full group conversation.</p>
+          <div class="history-wrap" tabindex="0" role="region" aria-labelledby="group-history-heading">
+            <ol id="group-history" class="history" aria-live="polite" aria-relevant="additions"></ol>
+          </div>
+        </section>
+        <section aria-labelledby="group-drafts-heading">
+          <h3 id="group-drafts-heading">Other people’s drafts</h3>
+          <p id="group-freshness" class="muted" hidden>These are the latest drafts this device has received. They may be out of date.</p>
+          <div id="group-drafts" class="grid"></div>
+          <p id="group-draft-readout" class="visually-hidden" role="status" aria-atomic="true"></p>
+        </section>
+        <form id="group-compose-form">
+          <label id="group-compose-label" for="group-compose">Your live draft for the group</label>
+          <textarea id="group-compose" rows="3" autocomplete="off" spellcheck="false" aria-describedby="group-audience group-compose-help group-compose-error" readonly></textarea>
+          <p id="group-compose-help" class="muted">Enter finishes a message. Shift+Enter starts a new line.</p>
+          <p id="group-compose-error" role="status"></p>
+          <button id="group-finish" type="submit" disabled>Finish group message</button>
+        </form>
+      </div>
+      <details id="group-pair-archive" hidden>
+        <summary>Private two-person conversation</summary>
+        <p>Only you can see this copy on your device. It includes two-person messages and drafts.</p>
+        <pre id="group-pair-text" class="draft text" tabindex="0"></pre>
+        <div class="actions">
+          <button id="group-pair-save" type="button" class="secondary">Save two-person transcript</button>
+          <button id="group-pair-copy" type="button" class="secondary">Copy two-person transcript</button>
+        </div>
+        <p id="group-pair-export-status" role="status"></p>
+      </details>
+      <p id="group-departure" role="status" hidden></p>
+      <p id="group-return-help" role="status" hidden></p>
+      <div class="actions conversation-section">
+        <button id="group-cancel" type="button" class="secondary" hidden>Cancel group invitation</button>
+        <button id="group-return" type="button" class="secondary" aria-describedby="group-return-help" hidden>Return to the two-person conversation</button>
+        <button id="group-leave" type="button" class="secondary" hidden>Leave group conversation</button>
+        <button id="group-clear" type="button" class="secondary" hidden>Clear and start over</button>
+      </div>
+      <dialog id="group-clear-dialog" class="card" aria-labelledby="group-clear-heading" aria-describedby="group-clear-description group-clear-export-help">
+        <h2 id="group-clear-heading">Clear and start over?</h2>
+        <p id="group-clear-description"></p>
+        <p id="group-clear-export-help"></p>
+        <div class="actions">
+          <button id="group-keep-transcripts" type="button" class="secondary" autofocus>Cancel</button>
+          <button id="group-confirm-clear" type="button">Clear and start over</button>
+        </div>
+      </dialog>
+      <dialog id="group-return-dialog" class="card" aria-labelledby="group-return-heading" aria-describedby="group-return-description">
+        <h2 id="group-return-heading">Return to the private conversation?</h2>
+        <p id="group-return-description">When both of you choose Return, this device will clear its three-person transcript and unfinished group drafts. To keep a copy, choose Stay here and then Save group transcript.</p>
+        <div class="actions">
+          <button id="group-stay" type="button" class="secondary" autofocus>Stay here</button>
+          <button id="group-confirm-return" type="button">Return to private conversation</button>
+        </div>
+      </dialog>
+      <dialog id="group-exit-dialog" class="card" aria-labelledby="group-exit-heading" aria-describedby="group-exit-description">
+        <h2 id="group-exit-heading">Leave the group conversation?</h2>
+        <p id="group-exit-description">You will leave the group on this device immediately. The app will ask the relay to end the group for everyone. You can still save your transcript.</p>
+        <div class="actions">
+          <button id="group-keep" type="button" class="secondary" autofocus>Cancel</button>
+          <button id="group-confirm-exit" type="button">Leave group conversation</button>
+        </div>
+      </dialog>
+    </section>
+    <footer class="privacy">
+      <nav class="policy-links" aria-label="Site information">
+        <!-- APP_FOOTER_LINKS -->
+      </nav>
+      <!-- APP_FOOTER_CREDIT -->
+    </footer>
+  </main>
+  <script>/*__APP_JS__*/</script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+name = "face-to-face-text"
+main = "worker.mjs"
+workers_dev = false
+preview_urls = false
+# For a public deployment, add your own route or enable workers_dev.
+compatibility_date = "2026-04-07"
+
+[assets]
+directory = "../public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[observability]
+enabled = false
+
+[vars]
+GROUP_MLS_ENABLED = "false"
+TURN_PROVIDER = "none"
+
+[durable_objects]
+bindings = [
+  { name = "ROOMS", class_name = "Room" },
+  { name = "TURN_QUOTA", class_name = "TurnQuota" },
+  { name = "WORD_LOBBY", class_name = "WordLobby" },
+  { name = "GROUPS", class_name = "GroupRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room", "TurnQuota"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["WordLobby"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["GroupRoom"]
+
+# Review the example namespace IDs for your account before publishing.
+[[ratelimits]]
+name = "ROOM_CREATES"
+namespace_id = "1001"
+simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "ROOM_REQUESTS"
+namespace_id = "1002"
+simple = { limit = 1200, period = 60 }
+
+[[ratelimits]]
+name = "WORD_STARTS"
+namespace_id = "1003"
+simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "WORD_EXCHANGES"
+namespace_id = "1004"
+simple = { limit = 1200, period = 60 }
+
+[[ratelimits]]
+name = "ROOM_CREATES_SCOPED"
+namespace_id = "1005"
+simple = { limit = 6, period = 60 }
+
+[[ratelimits]]
+name = "ROOM_REQUESTS_SCOPED"
+namespace_id = "1006"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "WORD_POLLS"
+namespace_id = "1007"
+simple = { limit = 7200, period = 60 }
+
+[[ratelimits]]
+name = "WORD_POLLS_SCOPED"
+namespace_id = "1008"
+simple = { limit = 300, period = 60 }
+
+# Optional TURN settings go under [vars]. Secrets go in Wrangler secrets.
+# Metered: TURN_PROVIDER = "metered", METERED_APP = "app-subdomain",
+#          METERED_HARD_CAP_CONFIRMED = "true"; secret METERED_SECRET_KEY.
+# Cloudflare: TURN_PROVIDER = "cloudflare", TURN_KEY_ID = "key-id",
+#             secret TURN_API_TOKEN. Set CLOUDFLARE_HARD_CAP_CONFIRMED = "true"
+#             with a verified provider bandwidth cap, or set
+#             CLOUDFLARE_OVERAGE_ACCEPTED = "true" to accept Realtime overage charges.

@@ -1,0 +1,34 @@
+export const pairingWords = Object.freeze(`
+acorn actor alarm album anchor angel apple apron
+arrow atlas attic autumn badge baker bamboo banjo
+barrel basket beach bean bear beaver bell bench
+bike bird blanket board boat book boot bottle
+bowl box branch bread brick bridge broom brush
+bucket button cabin cactus cake camel camera candle
+canoe canvas cape carrot castle cave cedar chalk
+chess chest circle citrus clock cloud clover coast
+cocoa comet copper coral couch crab crane creek
+crown cube daisy dance deer desk diamond dog
+dolphin door dove dragon dress drum duck eagle
+earth elbow engine falcon fence fern field fig
+finch fish flame flute forest fork fox frame
+fruit garden gate ginger glass globe gold goose
+grape grass green guitar harbor hat hawk hazel
+heart hill hive honey horse hotel house island
+jacket jam jar jewel juice kettle kite kiwi
+ladder lake lamp lantern leaf lemon light lily
+lime lion log maple marble meadow melon mint
+mirror mitten moon moss moth mouse mug needle
+nest net night notebook oak ocean olive onion
+orange otter owl oyster paddle page panda paper
+peach pear pebble pencil piano pickle pigeon pine
+plum pond pony poppy postcard quartz quilt rabbit
+radio rain rake ribbon ring river robin rock
+rose ruler sand scarf seed shell ship silk
+sky sled smoke snail snow soap sock sofa
+soup spoon spring stamp star stone storm stove
+stream string sugar sun table tea tent tiger
+toast torch tower trail train tree trout tulip
+turtle twig valley vase vine wagon walnut wave
+wheel willow wind window wing wolf yarn zebra
+`.trim().split(/\s+/u));
