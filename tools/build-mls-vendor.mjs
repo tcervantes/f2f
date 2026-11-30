@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,12 +22,18 @@ function run(command, args, options) {
   return result.stdout;
 }
 
-// Apply a patch only where it matches exactly. Fuzz is disabled, and an
-// offset or fuzz report fails the build so a dependency update cannot move a
-// hunk silently. Apple's patch reports offsets only with --verbose. Without
+// Apply a patch only where it matches exactly. Fuzz is disabled, and a fuzz,
+// offset or reversal report fails the build, so a hunk that no longer matches
+// at its recorded line stops the build. This checks context and line numbers,
+// not which function a hunk lands in: review the patched files after any
+// upstream update. Apple's patch reports offsets only with --verbose. Without
 // -f, Apple's patch answers yes to "Reversed (or previously applied) patch
 // detected! Assume -R?", reverses the patch and exits 0. With -f it fails.
+// An empty patch would apply nothing and exit 0, so a hunk is required.
 function applyPatch(name, cwd) {
+  if (!/^@@ /m.test(readFileSync(join(vendor, name), "utf8"))) {
+    throw new Error(`${name} contains no hunks`);
+  }
   const result = spawnSync("patch", ["-p1", "-f", "--verbose", "--fuzz=0", "-i", join(vendor, name)],
     { cwd, encoding: "utf8", input: "", maxBuffer: 16 * 1024 * 1024 });
   if (result.error) throw result.error;
