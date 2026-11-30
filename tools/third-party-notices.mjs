@@ -10,10 +10,10 @@ const components = [
   ['OPAQUE WebAssembly dependencies', 'https://github.com/serenity-kit/opaque', 'NOTICE-opaque-wasm.txt'],
   ['ts-mls 1.6.4 (modified)', 'https://github.com/LukaJCB/ts-mls/commit/ddff62aa15d3064fff5d77dda35b3cdf2970870d', 'LICENSE-ts-mls.txt'],
   ['HPKE core, common and ML-KEM', 'https://github.com/dajiaji/hpke-js/commit/a5720a2a0b7b2eee081cf14683262c2d4d8b949d', 'LICENSE-hpke-js.txt', 'LICENSE-hpke-ml-kem.txt'],
-  ['mlkem 2.7.2', 'https://www.npmjs.com/package/mlkem/v/2.7.2', 'LICENSE-mlkem.txt'],
-  ['noble-post-quantum 0.7.0', 'https://www.npmjs.com/package/@noble/post-quantum/v/0.7.0', 'LICENSE-noble-post-quantum.txt'],
-  ['noble-curves 2.3.0', 'https://www.npmjs.com/package/@noble/curves/v/2.3.0', 'LICENSE-noble-curves.txt'],
-  ['noble-hashes 2.3.0 and portions of mlkem', 'https://www.npmjs.com/package/@noble/hashes/v/2.3.0', 'LICENSE-noble-hashes.txt'],
+  ['mlkem 3.0.0', 'https://www.npmjs.com/package/mlkem/v/3.0.0', 'LICENSE-mlkem.txt'],
+  ['noble-post-quantum 0.7.1', 'https://www.npmjs.com/package/@noble/post-quantum/v/0.7.1', 'LICENSE-noble-post-quantum.txt'],
+  ['noble-curves 2.4.0', 'https://www.npmjs.com/package/@noble/curves/v/2.4.0', 'LICENSE-noble-curves.txt'],
+  ['noble-hashes 2.4.0 and portions of mlkem', 'https://www.npmjs.com/package/@noble/hashes/v/2.4.0', 'LICENSE-noble-hashes.txt'],
   ['noble-curves portions of HPKE', 'https://github.com/paulmillr/noble-curves/tree/b9d49d2b41d550571a0c5be443ecb62109fa3373', 'LICENSE-hpke-noble-curves.txt'],
 ];
 
@@ -33,10 +33,10 @@ export const packageUrls = {
   'OPAQUE WebAssembly dependencies': [],
   'ts-mls 1.6.4 (modified)': ['pkg:npm/ts-mls@1.6.4'],
   'HPKE core, common and ML-KEM': ['pkg:npm/%40hpke/core@1.10.1', 'pkg:npm/%40hpke/common@1.13.0', 'pkg:npm/%40hpke/ml-kem@0.3.0'],
-  'mlkem 2.7.2': ['pkg:npm/mlkem@2.7.2'],
-  'noble-post-quantum 0.7.0': ['pkg:npm/%40noble/post-quantum@0.7.0'],
-  'noble-curves 2.3.0': ['pkg:npm/%40noble/curves@2.3.0'],
-  'noble-hashes 2.3.0 and portions of mlkem': ['pkg:npm/%40noble/hashes@2.3.0'],
+  'mlkem 3.0.0': ['pkg:npm/mlkem@3.0.0'],
+  'noble-post-quantum 0.7.1': ['pkg:npm/%40noble/post-quantum@0.7.1'],
+  'noble-curves 2.4.0': ['pkg:npm/%40noble/curves@2.4.0'],
+  'noble-hashes 2.4.0 and portions of mlkem': ['pkg:npm/%40noble/hashes@2.4.0'],
   'noble-curves portions of HPKE': [],
 };
 

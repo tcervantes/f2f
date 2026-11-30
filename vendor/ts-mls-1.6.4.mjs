@@ -55,13 +55,6 @@ var require_chacha = __commonJS({
   }
 });
 
-// unsupported:node:crypto
-var require_node_crypto = __commonJS({
-  "unsupported:node:crypto"() {
-    throw new Error("This build requires browser Web Crypto and enables MLS suites 0x0001 and 0x0021");
-  }
-});
-
 // unsupported:@hpke/dhkem-x448
 var require_dhkem_x448 = __commonJS({
   "unsupported:@hpke/dhkem-x448"() {
@@ -8158,63 +8151,6 @@ var Keccak = class _Keccak {
   }
 };
 
-// node_modules/mlkem/esm/_dnt.shims.js
-var dntGlobals = {};
-var dntGlobalThis = createMergeProxy(globalThis, dntGlobals);
-function createMergeProxy(baseObj, extObj) {
-  return new Proxy(baseObj, {
-    get(_target, prop, _receiver) {
-      if (prop in extObj) {
-        return extObj[prop];
-      } else {
-        return baseObj[prop];
-      }
-    },
-    set(_target, prop, value) {
-      if (prop in extObj) {
-        delete extObj[prop];
-      }
-      baseObj[prop] = value;
-      return true;
-    },
-    deleteProperty(_target, prop) {
-      let success = false;
-      if (prop in extObj) {
-        delete extObj[prop];
-        success = true;
-      }
-      if (prop in baseObj) {
-        delete baseObj[prop];
-        success = true;
-      }
-      return success;
-    },
-    ownKeys(_target) {
-      const baseKeys = Reflect.ownKeys(baseObj);
-      const extKeys = Reflect.ownKeys(extObj);
-      const extKeysSet = new Set(extKeys);
-      return [...baseKeys.filter((k) => !extKeysSet.has(k)), ...extKeys];
-    },
-    defineProperty(_target, prop, desc) {
-      if (prop in extObj) {
-        delete extObj[prop];
-      }
-      Reflect.defineProperty(baseObj, prop, desc);
-      return true;
-    },
-    getOwnPropertyDescriptor(_target, prop) {
-      if (prop in extObj) {
-        return Reflect.getOwnPropertyDescriptor(extObj, prop);
-      } else {
-        return Reflect.getOwnPropertyDescriptor(baseObj, prop);
-      }
-    },
-    has(_target, prop) {
-      return prop in extObj || prop in baseObj;
-    }
-  });
-}
-
 // node_modules/mlkem/esm/src/utils.js
 function byte(n) {
   return n & 255;
@@ -8249,17 +8185,6 @@ function equalUint8Array(x, y) {
     }
   }
   return true;
-}
-async function loadCrypto2() {
-  if (typeof dntGlobalThis !== "undefined" && globalThis.crypto !== void 0) {
-    return globalThis.crypto;
-  }
-  try {
-    const { webcrypto } = await Promise.resolve().then(() => __toESM(require_node_crypto(), 1));
-    return webcrypto;
-  } catch (_e) {
-    throw new Error("failed to load Crypto");
-  }
 }
 function byteopsLoad32(x, o = 0) {
   return (x[o] | x[o + 1] << 8 | x[o + 2] << 16 | x[o + 3] << 24) >>> 0;
@@ -8659,15 +8584,19 @@ var MlKemBase = class {
     }
   }
   /**
-   * Sets up the MlKemBase instance by loading the necessary crypto library.
-   * If the crypto library is already loaded, this method does nothing.
+   * Sets up the MlKemBase instance by binding the Web Crypto API.
+   * If the API is already bound, this method does nothing.
    * @returns {Promise<void>} A promise that resolves when the setup is complete.
    */
+  // deno-lint-ignore require-await
   async _setup() {
     if (this._api !== void 0) {
       return;
     }
-    this._api = await loadCrypto2();
+    if (globalThis.crypto === void 0) {
+      throw new Error("Web Crypto API is not available");
+    }
+    this._api = globalThis.crypto;
   }
   /**
    * Derives a key pair from a given seed.
@@ -9599,6 +9528,14 @@ var aobject = (value, label) => {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     throw new TypeError((label === "object" ? "" : `"${label}" `) + "expected object, got type=" + typeof value);
 };
+var aopts = (value, label) => {
+  aobject(value, label);
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null)
+    throw new TypeError(`"${label}" expected plain object`);
+  if (Object.hasOwn(value, "__proto__"))
+    throw new TypeError(`"${label}.__proto__" is not allowed`);
+};
 function aexists3(instance, checkFinished = true) {
   if (instance.destroyed)
     throw new Error("hash was destroyed");
@@ -9631,6 +9568,21 @@ function byteSwap322(arr) {
   return arr;
 }
 var swap32IfBE3 = isLE3 ? (u) => u : byteSwap322;
+var hasHexBuiltin = /* @__PURE__ */ (() => (
+  // @ts-ignore
+  typeof Uint8Array.from([]).toHex === "function" && typeof Uint8Array.fromHex === "function"
+))();
+var hexes = /* @__PURE__ */ Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+function bytesToHex(bytes) {
+  abytes3(bytes);
+  if (hasHexBuiltin)
+    return bytes.toHex();
+  let hex = "";
+  for (let i = 0; i < bytes.length; i++) {
+    hex += hexes[bytes[i]];
+  }
+  return hex;
+}
 function concatBytes(...arrays) {
   let sum = 0;
   for (let i = 0; i < arrays.length; i++) {
@@ -9647,10 +9599,10 @@ function concatBytes(...arrays) {
   return res;
 }
 function checkOpts(defaults, opts, title = "opts") {
-  aobject(defaults, "defaults");
+  aopts(defaults, "defaults");
   if (opts !== void 0)
-    aobject(opts, title);
-  const merged = Object.assign(defaults, opts);
+    aopts(opts, title);
+  const merged = Object.assign(/* @__PURE__ */ Object.create(null), defaults, opts);
   return merged;
 }
 function createHasher3(hashCons, info = {}) {
@@ -10160,16 +10112,41 @@ function validateOpts(opts) {
   if (isBytes3(opts))
     throw new TypeError('"opts" expected object, got Uint8Array');
   aobject3(opts, "opts");
+  const proto = Object.getPrototypeOf(opts);
+  if (proto !== null && proto !== Object.prototype)
+    throw new TypeError('"opts" expected a plain object');
 }
-function validateVerOpts(opts) {
+var VER_OPT_KEYS = /* @__PURE__ */ Object.freeze([
+  "context"
+]);
+var SIG_OPT_KEYS = /* @__PURE__ */ Object.freeze([
+  "context",
+  "extraEntropy"
+]);
+function checkOptKeys(opts, allowed) {
   validateOpts(opts);
-  if (opts.context !== void 0)
-    abytes3(opts.context, void 0, "opts.context");
+  const normalized = Object.assign(/* @__PURE__ */ Object.create(null), opts);
+  for (const [k, v] of Object.entries(normalized)) {
+    if (v === void 0)
+      continue;
+    if (!allowed.includes(k))
+      throw new TypeError('unexpected option "' + String(k) + '"; expected one of: ' + allowed.join(", "));
+  }
+  return Object.freeze(normalized);
 }
-function validateSigOpts(opts) {
-  validateVerOpts(opts);
-  if (opts.extraEntropy !== false && opts.extraEntropy !== void 0)
-    abytes3(opts.extraEntropy, void 0, "opts.extraEntropy");
+function validateVerOpts(opts, allowed = VER_OPT_KEYS) {
+  const normalized = checkOptKeys(opts, allowed);
+  if (normalized.context !== void 0)
+    abytes3(normalized.context, void 0, "opts.context");
+  return normalized;
+}
+function validateSigOpts(opts, allowed = SIG_OPT_KEYS) {
+  const normalized = checkOptKeys(opts, allowed);
+  if (normalized.context !== void 0)
+    abytes3(normalized.context, void 0, "opts.context");
+  if (normalized.extraEntropy !== false && normalized.extraEntropy !== void 0)
+    abytes3(normalized.extraEntropy, void 0, "opts.extraEntropy");
+  return normalized;
 }
 function splitCoder(label, ...lengths) {
   const getLength = (c) => typeof c === "number" ? c : c.bytesLen;
@@ -10254,6 +10231,12 @@ function getMessage(msg, ctx = EMPTY2) {
   return concatBytes(new Uint8Array([0, ctx.length]), ctx, msg);
 }
 var oidNistP = /* @__PURE__ */ Uint8Array.from([6, 9, 96, 134, 72, 1, 101, 3, 4, 2]);
+var XOF_OID_OUTPUT_LEN = /* @__PURE__ */ (() => ({
+  "060960864801650304020b": 32,
+  // id-shake128, SHAKE128(M, 256)
+  "060960864801650304020c": 64
+  // id-shake256, SHAKE256(M, 512)
+}))();
 function checkHash(hash, requiredStrength = 0) {
   if (typeof hash !== "function" || typeof hash.create !== "function")
     throw new TypeError('"hash" expected hash function, got type=' + typeof hash);
@@ -10263,6 +10246,10 @@ function checkHash(hash, requiredStrength = 0) {
   abytes3(oid, void 0, "hash.oid");
   if (!equalBytes(oid.subarray(0, 10), oidNistP))
     throw new Error('"hash.oid" is invalid: expected NIST hash');
+  const xofLen = XOF_OID_OUTPUT_LEN[bytesToHex(oid)];
+  if (xofLen !== void 0 && hash.outputLen !== xofLen) {
+    throw new Error("Pre-hash XOF output length must be " + xofLen + " bytes for this OID, got: " + hash.outputLen);
+  }
   const collisionResistance = hash.outputLen * 8 / 2;
   if (requiredStrength > collisionResistance) {
     throw new Error("Pre-hash security strength too low: " + collisionResistance + ", required: " + requiredStrength);
@@ -10419,10 +10406,16 @@ var XOF256 = /* @__PURE__ */ createXofShake(shake2563);
 
 // node_modules/@noble/post-quantum/ml-dsa.js
 /*! noble-post-quantum - MIT License (c) 2024 Paul Miller (paulmillr.com) */
-function validateInternalOpts(opts) {
-  validateOpts(opts);
-  if (opts.externalMu !== void 0)
-    abool2(opts.externalMu, "opts.externalMu");
+var INTERNAL_SIG_OPT_KEYS = /* @__PURE__ */ Object.freeze([
+  "extraEntropy",
+  "externalMu"
+]);
+var INTERNAL_VER_OPT_KEYS = /* @__PURE__ */ Object.freeze(["externalMu"]);
+function validateInternalOpts(opts, allowed) {
+  const normalized = checkOptKeys(opts, allowed);
+  if (normalized.externalMu !== void 0)
+    abool2(normalized.externalMu, "opts.externalMu");
+  return normalized;
 }
 var N2 = 256;
 var Q2 = 8380417;
@@ -10765,8 +10758,8 @@ function getDilithium(opts_) {
     },
     // NOTE: random is optional.
     sign: (msg, secretKey, opts2 = {}) => {
-      validateSigOpts(opts2);
-      validateInternalOpts(opts2);
+      opts2 = validateSigOpts(opts2, INTERNAL_SIG_OPT_KEYS);
+      opts2 = validateInternalOpts(opts2, INTERNAL_SIG_OPT_KEYS);
       const { extraEntropy: random, externalMu = false } = opts2;
       if (externalMu)
         abytesDoc(msg, CRH_BYTES, "mu");
@@ -10827,26 +10820,34 @@ function getDilithium(opts_) {
         const cs1 = s1.map((i) => MultiplyNTTs(i, cHat));
         for (let i = 0; i < L; i++) {
           polyAdd(crystals.NTT.decode(cs1[i]), y[i]);
-          if (polyChknorm(cs1[i], GAMMA1 - BETA))
+          if (polyChknorm(cs1[i], GAMMA1 - BETA)) {
+            cleanBytes(cTilde, cs1, cHat, w1, w, z, y);
             continue main_loop;
+          }
         }
         let cnt = 0;
         const h = [];
         for (let i = 0; i < K; i++) {
           const cs2 = crystals.NTT.decode(MultiplyNTTs(s2[i], cHat));
           const r0 = polySub(w[i], cs2).map(LowBits);
-          if (polyChknorm(r0, GAMMA2 - BETA))
+          if (polyChknorm(r0, GAMMA2 - BETA)) {
+            cleanBytes(cTilde, cs1, cHat, w1, w, z, y, h, cs2, r0);
             continue main_loop;
+          }
           const ct0 = crystals.NTT.decode(MultiplyNTTs(t0[i], cHat));
-          if (polyChknorm(ct0, GAMMA2))
+          if (polyChknorm(ct0, GAMMA2)) {
+            cleanBytes(cTilde, cs1, cHat, w1, w, z, y, h, cs2, r0, ct0);
             continue main_loop;
+          }
           polyAdd(r0, ct0);
           const hint = polyMakeHint(r0, w1[i]);
           h.push(hint.v);
           cnt += hint.cnt;
         }
-        if (cnt > OMEGA)
+        if (cnt > OMEGA) {
+          cleanBytes(cTilde, cs1, cHat, w1, w, z, y, h);
           continue;
+        }
         x256.clean();
         const res = sigCoder.encode([cTilde, cs1, h]);
         cleanBytes(cTilde, cs1, h, cHat, w1, w, z, y, rhoprime, s1, s2, t0, ...A);
@@ -10857,7 +10858,7 @@ function getDilithium(opts_) {
       throw new Error("Unreachable code path reached, report this error");
     },
     verify: (sig, msg, publicKey, opts2 = {}) => {
-      validateInternalOpts(opts2);
+      opts2 = validateInternalOpts(opts2, INTERNAL_VER_OPT_KEYS);
       const { externalMu = false } = opts2;
       if (externalMu)
         abytesDoc(msg, CRH_BYTES, "mu");
@@ -10912,16 +10913,19 @@ function getDilithium(opts_) {
     lengths: internal.lengths,
     getPublicKey: internal.getPublicKey,
     sign: (msg, secretKey, opts2 = {}) => {
-      validateSigOpts(opts2);
+      opts2 = validateSigOpts(opts2);
       const M = getMessage(msg, opts2.context);
-      const res = internal.sign(M, secretKey, opts2);
+      const res = internal.sign(M, secretKey, {
+        extraEntropy: opts2.extraEntropy,
+        externalMu: false
+      });
       cleanBytes(M);
       return res;
     },
     verify: (sig, msg, publicKey, opts2 = {}) => {
-      validateVerOpts(opts2);
+      opts2 = validateVerOpts(opts2);
       abytesDoc(sig, void 0, "signature");
-      return internal.verify(sig, getMessage(msg, opts2.context), publicKey);
+      return internal.verify(sig, getMessage(msg, opts2.context), publicKey, { externalMu: false });
     },
     prehash: (hash) => {
       checkHash(hash, securityLevel);
@@ -10933,16 +10937,21 @@ function getDilithium(opts_) {
         keygen: internal.keygen,
         getPublicKey: internal.getPublicKey,
         sign: (msg, secretKey, opts2 = {}) => {
-          validateSigOpts(opts2);
+          opts2 = validateSigOpts(opts2);
           const M = getMessagePrehash(rawHash, msg, opts2.context);
-          const res = internal.sign(M, secretKey, opts2);
+          const res = internal.sign(M, secretKey, {
+            extraEntropy: opts2.extraEntropy,
+            externalMu: false
+          });
           cleanBytes(M);
           return res;
         },
         verify: (sig, msg, publicKey, opts2 = {}) => {
-          validateVerOpts(opts2);
+          opts2 = validateVerOpts(opts2);
           abytesDoc(sig, void 0, "signature");
-          return internal.verify(sig, getMessagePrehash(rawHash, msg, opts2.context), publicKey);
+          return internal.verify(sig, getMessagePrehash(rawHash, msg, opts2.context), publicKey, {
+            externalMu: false
+          });
         }
       });
     }
