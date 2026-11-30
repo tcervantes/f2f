@@ -23,13 +23,15 @@ function run(command, args, options) {
 
 // Apply a patch only where it matches exactly. Fuzz is disabled, and an
 // offset or fuzz report fails the build so a dependency update cannot move a
-// hunk silently. Apple's patch reports offsets only with --verbose.
+// hunk silently. Apple's patch reports offsets only with --verbose. Without
+// -f, Apple's patch answers yes to "Reversed (or previously applied) patch
+// detected! Assume -R?", reverses the patch and exits 0. With -f it fails.
 function applyPatch(name, cwd) {
-  const result = spawnSync("patch", ["-p1", "--verbose", "--fuzz=0", "-i", join(vendor, name)],
-    { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const result = spawnSync("patch", ["-p1", "-f", "--verbose", "--fuzz=0", "-i", join(vendor, name)],
+    { cwd, encoding: "utf8", input: "", maxBuffer: 16 * 1024 * 1024 });
   if (result.error) throw result.error;
   const output = result.stdout + result.stderr;
-  if (result.status !== 0 || /fuzz|offset/i.test(output)) {
+  if (result.status !== 0 || /fuzz|offset|revers|previously applied/i.test(output)) {
     throw new Error(`${name} does not apply exactly:\n${output}`);
   }
 }

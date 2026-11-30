@@ -5,19 +5,31 @@ import { componentNames, packageUrls } from '../tools/third-party-notices.mjs';
 import { buildSnapshot, opaqueWasmCrates } from '../tools/dependency-snapshot.mjs';
 
 const provenance = await readFile(new URL('../vendor/MLS.md', import.meta.url), 'utf8');
+const lockfile = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
+const provenanceRows = provenance.split('\n').filter(line => line.startsWith('| ')).map(line => line.toLowerCase());
 
 test('every shipped component has a recorded package URL decision', () => {
   assert.deepEqual(Object.keys(packageUrls).sort(), [...componentNames].sort());
 });
 
-test('package URL versions match the notices or the MLS provenance record', () => {
+// A package installed by package-lock.json must carry the locked version. Other
+// packages must name "<package> <version>" in the component name or in the
+// vendor/MLS.md table row for that package, not anywhere in the file.
+test('package URL versions match the lockfile, the notices or the MLS provenance row', () => {
   for (const [name, urls] of Object.entries(packageUrls)) {
     for (const url of urls) {
       const match = /^pkg:(npm|cargo)\/(?:%40([^/]+)\/)?([^@/]+)@([^@/]+)$/.exec(url);
       assert.ok(match, 'malformed package URL ' + url);
-      const version = match[4];
-      assert.ok(name.includes(version) || provenance.includes(version),
-        url + ' version is not in "' + name + '" or vendor/MLS.md');
+      const [, type, scope, pkg, version] = match;
+      const locked = type === 'npm' && lockfile.packages['node_modules/' + (scope ? '@' + scope + '/' : '') + pkg];
+      if (locked) {
+        assert.equal(version, locked.version, url + ' does not match package-lock.json');
+        continue;
+      }
+      const label = (pkg + ' ' + version).toLowerCase();
+      const inRow = provenanceRows.some(row => row.includes(label) && (!scope || row.includes(scope.toLowerCase())));
+      assert.ok(name.toLowerCase().includes(label) || inRow,
+        url + ' needs "' + label + '" in "' + name + '" or in its vendor/MLS.md table row');
     }
   }
 });
