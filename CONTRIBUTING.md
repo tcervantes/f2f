@@ -5,6 +5,9 @@ Use synthetic conversation text and generated test credentials. Do not include
 real conversations, invitations, credentials or private participant information
 in issues, tests or pull requests.
 
+Everyone taking part in the project is expected to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Development
 
 Run `npm ci` and `npm run check` from the repository root. Commit the generated

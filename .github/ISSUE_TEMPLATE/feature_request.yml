@@ -1,0 +1,16 @@
+name: Feature or accessibility request
+description: Suggest an improvement, including anything that would make the app easier to use.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need
+      description: Describe who needs it and the situation, for example the device, assistive technology or setting.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested change
+      description: Optional. How you think it could work.
