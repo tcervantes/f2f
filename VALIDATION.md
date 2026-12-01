@@ -61,8 +61,11 @@ After release validation, the cryptographic bundles were rebuilt with mlkem 3.0.
 | Local three-browser lifecycle | Classical, post-quantum and post-quantum native WebRTC modes, two runs each. |
 | Independent MLS | Classical OpenMLS 0.9.2 and pinned post-quantum OpenMLS; both recipients join, match epoch authenticator and exchange records. |
 | Local browser smoke | Direct WebRTC pairing in classical and post-quantum modes against a local Worker. |
+| Hosted Chromium, 1.0.1 staging | Both pair modes over direct WebRTC, forced TURN UDP and TLS/443; both group modes over TURN UDP and TLS/443 with numbered admission, labels and mutual return. |
+| Hosted pair extension, 1.0.1 staging | Both modes over TURN UDP and TLS/443 waited through the actual extension window, renewed TURN credentials and exchanged acknowledged traffic after the original deadline. One classical UDP run reported a peer-reflexive remote candidate after renewal; two later runs passed all relay path checks. |
+| Hosted Chromium, 1.0.1 production | Live HTML and inline script hashes, security headers, v10/v11 capabilities and obsolete-version rejection; both pair modes over direct WebRTC, TURN UDP and TLS/443; both group modes over TURN UDP and TLS/443. |
 
-Hosted Chromium, Safari, TURN relay, hosted pair extension-window and accessibility-tree checks were not repeated with the updated bundles. The Hosted Chromium, Hosted pair extension, Safari and Accessibility tree rows of [Browser and interoperability coverage](#browser-and-interoperability-coverage) apply to the earlier revision.
+Safari and accessibility-tree checks were not repeated with the updated bundles. The Safari and Accessibility tree rows of [Browser and interoperability coverage](#browser-and-interoperability-coverage) apply to the earlier revision. Physical devices, sleep and wake, managed networks and assistive technology remain environment-specific limits.
 
 ## Remaining assurance limits
 
